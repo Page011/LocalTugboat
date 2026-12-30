@@ -1658,18 +1658,33 @@ mod placement {
         assert!(p.from_bin(&inbox(5, "nothing.jpg")).is_err());
     }
 
+    // adopt() of a file already in the library returns that very path (Core keys its failed-add
+    // clean-up on that), and once the item exists a purge removes the file at once, with no waiting
+    // period: a purge that left it would let the next rescan import it as a new item.
     #[test]
-    fn a_failed_add_never_deletes_the_users_own_file() {
+    fn a_file_adopted_in_place_is_removed_by_a_purge_right_away() {
         let (_t, p, root) = rig();
         let own = root.join("mine.jpg");
         std::fs::write(&own, jpeg(1, 64)).unwrap();
         let mut t = inbox(1, "mine.jpg");
-        // adopt() of a file already in the library returns it unchanged ...
         assert_eq!(p.adopt(&own, &t).unwrap(), own);
-        // ... and Core's cleanup after a failed record write calls purge on it: it must survive.
         t.current = Some(own.clone());
         p.purge(&t).unwrap();
-        assert!(own.exists(), "the user's file was not deleted");
+        assert!(!own.exists(), "the item's file is gone");
+        assert!(p.recently_departed(&own), "and a rescan does not call it missing");
+        p.purge(&t).unwrap();
+    }
+
+    // A file in neither the library nor the Bin is not the placement's to remove.
+    #[test]
+    fn purge_leaves_a_file_outside_the_library_and_the_bin() {
+        let (tmp, p, _root) = rig();
+        let elsewhere = tmp.path().join("elsewhere.jpg");
+        std::fs::write(&elsewhere, jpeg(2, 64)).unwrap();
+        let mut t = inbox(2, "elsewhere.jpg");
+        t.current = Some(elsewhere.clone());
+        p.purge(&t).unwrap();
+        assert!(elsewhere.exists());
     }
 
     #[test]
@@ -1723,6 +1738,40 @@ mod placement {
         // The same bytes: the watcher moved it already (C6).
         t.hash = tugboat_core::ops::hash_file(&dir.join("x.jpg")).unwrap().0;
         assert_eq!(p.relocate(&t).unwrap(), dir.join("x.jpg"));
+    }
+
+    // A file that cannot be seen because its drive is away is not a deleted file: the purge must fail, so that
+    // it is tried again when the library is back.
+    #[test]
+    fn a_purge_waits_for_a_library_that_is_away() {
+        let (_t, p, root) = rig();
+        let t = inbox(1, "x.jpg");
+        let placed = p.commit(&part(&p, &t, &jpeg(1, 64)), &t).unwrap();
+        let t = FileTarget { current: Some(placed.clone()), ..t };
+        let away = root.with_file_name("away");
+        std::fs::rename(&root, &away).unwrap();
+        assert!(p.purge(&t).is_err());
+        std::fs::rename(&away, &root).unwrap();
+        p.purge(&t).unwrap();
+        assert!(!placed.exists());
+        p.purge(&t).unwrap(); // gone already is fine while the library is there
+    }
+
+    // The library folder was renamed in Explorer: a restore must not make a new, empty one in its place, which
+    // the app would then take for the real library.
+    #[test]
+    fn a_restore_never_makes_a_missing_library_folder_again() {
+        let (_t, p, root) = rig();
+        let t = target(1, "x.jpg", FolderId(uuid::Uuid::from_u128(0x100)), FolderKind::User, "Work");
+        let placed = p.commit(&part(&p, &t, &jpeg(1, 64)), &t).unwrap();
+        let binned = p.to_bin(&FileTarget { current: Some(placed), ..t.clone() }).unwrap();
+        let away = root.with_file_name("renamed");
+        std::fs::rename(&root, &away).unwrap();
+        let tb = FileTarget { current: Some(binned.clone()), ..t };
+        assert!(p.from_bin(&tb).is_err());
+        assert!(!root.exists() && binned.exists());
+        std::fs::rename(&away, &root).unwrap();
+        assert_eq!(p.from_bin(&tb).unwrap(), root.join("Work").join("x.jpg"));
     }
 
     #[test]
