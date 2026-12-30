@@ -602,11 +602,12 @@ async fn the_update_switch_and_the_last_check_time_are_kept_on_this_pc() {
     assert!(up.enabled(), "on by default");
     assert_eq!(up.last_check(), None);
 
+    let before = be.settings().unwrap();
     up.set_enabled(false).unwrap();
     assert_eq!(be.core.get_value(SETTING_KEY).unwrap().as_deref(), Some("false"));
     assert!(!Updates::new(be.clone(), "0.3.0").enabled(), "still off after a restart");
     // The Core Settings the phone also knows are untouched by it.
-    assert_eq!(be.settings().unwrap(), Settings { udp_port: be.settings().unwrap().udp_port, ..Settings::default() });
+    assert_eq!(be.settings().unwrap(), before);
 
     up.set_enabled(true).unwrap();
     assert!(Updates::new(be.clone(), "0.3.0").enabled());

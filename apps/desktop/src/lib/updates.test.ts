@@ -30,6 +30,8 @@ describe("update texts", () => {
     expect(svelte).toContain("api.setUpdateCheck(on)");
     // On until the PC says otherwise: an unanswered switch is shown on (and disabled), never off.
     expect(svelte).toContain("checked={updateCheck ?? true}");
+    // After a failed save the box goes back to what the PC says.
+    expect(svelte).toContain("box.checked = updateCheck = await api.updateCheck()");
   });
 
   test("the banner button is wired to the install call", () => {

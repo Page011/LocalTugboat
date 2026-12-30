@@ -514,13 +514,20 @@ impl Backend {
         *w = Some(self.library.start());
     }
 
+    /// Held while the library changes place: the update installer would end this process half way through.
+    fn hold_for_move(&self) -> CmdResult<MutexGuard<'_, ()>> {
+        self.hold_copies().ok_or_else(|| CmdError::new("busy", "BUSY - files are being copied or an update is being installed, try again afterwards"))
+    }
+
     pub fn library_choose(&self, path: &str, accept_cloud: bool) -> CmdResult<()> {
+        let _held = self.hold_for_move()?;
         self.library.choose(Path::new(path), accept_cloud)?;
         self.restart_worker();
         Ok(())
     }
 
     pub fn library_locate(&self, path: &str) -> CmdResult<()> {
+        let _held = self.hold_for_move()?;
         self.library.locate(Path::new(path))?;
         self.restart_worker();
         Ok(())
@@ -610,14 +617,21 @@ impl Backend {
     /// Files were dropped on `locked` (from `drop_end`): copy them (blocking: call off the UI thread). Always
     /// ends with one `drop-result`.
     pub fn drop_files(&self, files: NativeDrop, locked: Option<DropTarget>) -> DropReport {
-        // The update installer is about to end this process: a drop that waited for it would be lost without a word.
-        if self.quiesced.load(Ordering::SeqCst) {
-            let reason = "NOT COPIED - an update is being installed, drop the files again afterwards".into();
-            let report = DropReport { failed: vec![DropLine { name: String::new(), reason }], ..Default::default() };
-            self.shared.emit(ev::DROP_RESULT, &report);
-            return report;
-        }
-        let _turn = lock(&self.drop_run);
+        let _turn = loop {
+            // The update installer is about to end this process: a drop that waited for it would be lost without a
+            // word. Asked again on every try, because the install may begin while this drop waits.
+            if self.quiesced.load(Ordering::SeqCst) {
+                let reason = "NOT COPIED - an update is being installed, drop the files again afterwards".into();
+                let report = DropReport { failed: vec![DropLine { name: String::new(), reason }], ..Default::default() };
+                self.shared.emit(ev::DROP_RESULT, &report);
+                return report;
+            }
+            match self.drop_run.try_lock() {
+                Ok(turn) => break turn,
+                Err(TryLockError::Poisoned(e)) => break e.into_inner(),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
         let report = match locked.map(Ok).unwrap_or_else(|| self.drop_target()) {
             Ok(target) => {
                 let shared = self.shared.clone();
