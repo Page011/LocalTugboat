@@ -19,8 +19,8 @@ class UiLogicTest {
     private val hour = 3_600_000L
     private val day = 24 * hour
 
-    private fun perms(camera: Boolean = true, mic: Boolean = false, loc: LocationAccess = LocationAccess.NONE, notif: Boolean = true, net: Boolean = true) =
-        PermState(camera, mic, loc, notif, net, batteryExempt = false)
+    private fun perms(camera: Boolean = true, mic: Boolean = false, notif: Boolean = true, net: Boolean = true) =
+        PermState(camera, mic, notif, net, batteryExempt = false)
 
     private fun devs() = listOf(TestData.device())
 
@@ -68,7 +68,7 @@ class UiLogicTest {
     }
 
     @Test fun only_camera_and_local_network_are_required() {
-        val rows = UiLogic.permRows(perms(notif = false, loc = LocationAccess.NONE), emptySet(), 37)
+        val rows = UiLogic.permRows(perms(notif = false), emptySet(), 37)
         assertEquals(setOf(PermKind.CAMERA, PermKind.LOCAL_NETWORK), rows.filter { it.required }.map { it.kind }.toSet())
         assertTrue(UiLogic.requiredMet(perms(notif = false)))
         assertFalse(UiLogic.requiredMet(perms(camera = false)))
@@ -77,16 +77,15 @@ class UiLogicTest {
 
     @Test fun permission_screen_shows_until_required_are_on_and_nothing_askable_is_left_or_the_user_continued() {
         fun rows(p: PermState, hard: Set<PermKind> = emptySet()) = UiLogic.permRows(p, hard, 37)
-        val all = perms(loc = LocationAccess.PRECISE)
-        assertFalse(UiLogic.showPermissionScreen(rows(all), false))
-        assertTrue(UiLogic.showPermissionScreen(rows(perms(camera = false, loc = LocationAccess.PRECISE)), true)) // required missing: Continue never skips it
-        assertTrue(UiLogic.showPermissionScreen(rows(perms()), false)) // optional location still askable
-        assertFalse(UiLogic.showPermissionScreen(rows(perms()), true)) // user pressed Continue
-        assertFalse(UiLogic.showPermissionScreen(rows(perms(), setOf(PermKind.LOCATION)), false)) // location blocked: nothing left to ask
+        assertFalse(UiLogic.showPermissionScreen(rows(perms()), false))
+        assertTrue(UiLogic.showPermissionScreen(rows(perms(camera = false)), true)) // required missing: Continue never skips it
+        assertTrue(UiLogic.showPermissionScreen(rows(perms(notif = false)), false)) // optional notifications still askable
+        assertFalse(UiLogic.showPermissionScreen(rows(perms(notif = false)), true)) // user pressed Continue
+        assertFalse(UiLogic.showPermissionScreen(rows(perms(notif = false), setOf(PermKind.NOTIFICATIONS)), false)) // notifications blocked: nothing left to ask
     }
 
     @Test fun onboarding_step_follows_pairing_state_then_permissions() {
-        val granted = UiLogic.permRows(perms(loc = LocationAccess.PRECISE), emptySet(), 37)
+        val granted = UiLogic.permRows(perms(), emptySet(), 37)
         assertEquals(OnboardingStep.PERMISSIONS, UiLogic.onboardingStep(null, false, PairUi.Idle))
         assertEquals(OnboardingStep.SCAN, UiLogic.onboardingStep(granted, false, PairUi.Idle))
         assertEquals(OnboardingStep.CONNECTING, UiLogic.onboardingStep(null, false, PairUi.Dialing))
@@ -127,7 +126,7 @@ class UiLogicTest {
         // Granted later (from settings): dropped.
         assertEquals(emptySet<PermKind>(), UiLogic.hardDenied(setOf(PermKind.CAMERA), emptySet(), emptySet(), perms()))
         // Unrelated earlier entries stay.
-        assertEquals(setOf(PermKind.LOCATION), UiLogic.hardDenied(setOf(PermKind.LOCATION), setOf(PermKind.CAMERA), emptySet(), none))
+        assertEquals(setOf(PermKind.MICROPHONE), UiLogic.hardDenied(setOf(PermKind.MICROPHONE), setOf(PermKind.CAMERA), emptySet(), none))
     }
 
     // ---- banners ----
@@ -244,22 +243,9 @@ class UiLogicTest {
         assertEquals("1:02:03", UiLogic.clock(3_723_000))
     }
 
-    @Test fun folder_chip_says_where_the_shot_goes_and_flags_no_location() {
-        assertEquals("Inbox", UiLogic.chip(null).text)
-        assertFalse(UiLogic.chip(null).noLocation)
-        assertEquals("Work", UiLogic.chip(Target("f", "Work", false)).text)
-        val nl = UiLogic.chip(Target("u", "Unsorted", true))
-        assertEquals("No location", nl.text)
-        assertTrue(nl.noLocation)
-    }
-
-    @Test fun location_is_stored_on_a_shot_only_when_fresh_and_accurate() {
-        assertTrue(UiLogic.usableFix(50.0, 119_999))
-        assertTrue(UiLogic.usableFix(100.0, 0))
-        assertFalse(UiLogic.usableFix(100.1, 0))
-        assertFalse(UiLogic.usableFix(50.0, 120_000))
-        assertFalse(UiLogic.usableFix(50.0, -1))
-        assertFalse(UiLogic.usableFix(0.0, 10))
+    @Test fun folder_chip_says_where_the_shot_goes() {
+        assertEquals("Inbox", UiLogic.chip(null))
+        assertEquals("Work", UiLogic.chip(Target("f", "Work")))
     }
 
     // ---- gallery ----
@@ -458,7 +444,7 @@ class UiLogicTest {
         assertEquals("site", UiLogic.shotFolder(null, ids, "site", null))
     }
 
-    @Test fun a_stale_target_with_automatic_is_not_used_so_the_place_rule_decides_at_hand_off() {
+    @Test fun a_stale_target_with_automatic_is_not_used_so_the_shot_goes_to_inbox() {
         assertNull(UiLogic.shotFolder(null, ids, "keep", "keep")) // the pick was just cleared, target is still the old pick's
         assertNull(UiLogic.shotFolder(null, ids, null, null)) // no target yet
         assertNull(UiLogic.shotFolder("gone", ids, "inbox", "other")) // pick deleted and target for something else

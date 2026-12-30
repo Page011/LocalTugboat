@@ -29,7 +29,7 @@ sealed interface Route {
 
 enum class Root { LOADING, FATAL, ONBOARDING, MAIN }
 
-enum class PermKind { CAMERA, LOCAL_NETWORK, NOTIFICATIONS, LOCATION, MICROPHONE }
+enum class PermKind { CAMERA, LOCAL_NETWORK, NOTIFICATIONS, MICROPHONE }
 enum class PermStatus { GRANTED, NEEDED, BLOCKED }
 class PermRow(val kind: PermKind, val title: String, val why: String, val status: PermStatus, val required: Boolean)
 
@@ -101,7 +101,6 @@ object UiLogic {
         "android.permission.ACCESS_LOCAL_NETWORK" -> PermKind.LOCAL_NETWORK
         "android.permission.POST_NOTIFICATIONS" -> PermKind.NOTIFICATIONS
         "android.permission.RECORD_AUDIO" -> PermKind.MICROPHONE
-        "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION" -> PermKind.LOCATION
         else -> null
     }
 
@@ -115,12 +114,11 @@ object UiLogic {
             add(PermRow(PermKind.CAMERA, "Camera", "Take photos and scan the QR code", st(p.camera, PermKind.CAMERA), true))
             if (sdk >= 37) add(PermRow(PermKind.LOCAL_NETWORK, "Local network", "Find your PC on Wi-Fi", st(p.localNetwork, PermKind.LOCAL_NETWORK), true))
             add(PermRow(PermKind.NOTIFICATIONS, "Notifications", "Alert when sync needs you", st(p.notifications, PermKind.NOTIFICATIONS), false))
-            add(PermRow(PermKind.LOCATION, "Location (optional)", "Sort shots into places", st(p.location != LocationAccess.NONE, PermKind.LOCATION), false))
             if (withMic) add(PermRow(PermKind.MICROPHONE, "Microphone (optional)", "Sound in videos", st(p.microphone, PermKind.MICROPHONE), false))
         }
     }
 
-    /** Camera and local network gate pairing. Notifications and location never block. */
+    /** Camera and local network gate pairing. Notifications never block. */
     fun requiredMet(p: PermState) = p.camera && p.localNetwork
 
     /** Permissions are listed until the required two are on AND the user pressed Continue or has nothing left to allow. */
@@ -141,12 +139,11 @@ object UiLogic {
      */
     fun pairingAfterUnpair(p: PairUi): PairUi = if (p is PairUi.Done) PairUi.Idle else p
 
-    /** The system permission names to ask for one row. Fine and coarse location are asked together (the user may grant coarse only). */
+    /** The system permission names to ask for one row. */
     fun permissionsFor(kind: PermKind): Array<String> = when (kind) {
         PermKind.CAMERA -> arrayOf("android.permission.CAMERA")
         PermKind.LOCAL_NETWORK -> arrayOf("android.permission.ACCESS_LOCAL_NETWORK")
         PermKind.NOTIFICATIONS -> arrayOf("android.permission.POST_NOTIFICATIONS")
-        PermKind.LOCATION -> arrayOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
         PermKind.MICROPHONE -> arrayOf("android.permission.RECORD_AUDIO")
     }
 
@@ -155,7 +152,6 @@ object UiLogic {
         if (p.camera) add(PermKind.CAMERA)
         if (p.localNetwork) add(PermKind.LOCAL_NETWORK)
         if (p.notifications) add(PermKind.NOTIFICATIONS)
-        if (p.location != LocationAccess.NONE) add(PermKind.LOCATION)
         if (p.microphone) add(PermKind.MICROPHONE)
     }
 
@@ -277,11 +273,8 @@ object UiLogic {
         return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
     }
 
-    /** The core's own rule (under 2 minutes old, 100 m or better) applied again before a location is stored on a shot. */
-    fun usableFix(accuracyM: Double, ageMs: Long) = ageMs in 0 until 120_000 && accuracyM > 0 && accuracyM <= 100.0
-
     /**
-     * Folder id for a shot at the moment of the shutter, or null = decide at hand-off (place rule). The chip's
+     * Folder id for a shot at the moment of the shutter, or null = Inbox (the core's default). The chip's
      * [targetFolderId] is recomputed off the main thread after a pick, so it only counts when it was computed for
      * the pick that is live now ([targetPick]) and the folder is still there (it may have just been deleted).
      * A live pick that still exists always wins.
@@ -303,17 +296,8 @@ object UiLogic {
     fun droppedViewerKeys(seen: Set<Route>, current: List<Route>): Set<String> =
         seen.filterIsInstance<Route.Viewer>().filter { it !in current }.map { it.toString() }.toSet()
 
-    class ChipUi(val text: String, val noLocation: Boolean)
-
-    /**
-     * Viewfinder folder chip. No target yet = loading, shown as Inbox. "No location" when places exist and
-     * there is no usable fix (the shot goes to Unsorted); a folder picked by hand shows that folder.
-     */
-    fun chip(target: Target?): ChipUi = when {
-        target == null -> ChipUi("Inbox", false)
-        target.noLocation -> ChipUi("No location", true)
-        else -> ChipUi(target.folderName, false)
-    }
+    /** Viewfinder folder chip: the folder the next shot goes to. No target yet = loading, shown as Inbox. */
+    fun chip(target: Target?): String = target?.folderName ?: "Inbox"
 
     enum class Tone { OK, BUSY, WARN, BAD }
 

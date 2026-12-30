@@ -82,7 +82,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.Observer
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
@@ -94,8 +93,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.tugboat_ffi.GeoFix
-import uniffi.tugboat_ffi.LocationFix
 import androidx.compose.ui.text.style.TextOverflow
 
 /** Zoom numbers the lens chips and the pinch gesture share. */
@@ -141,7 +138,6 @@ fun CameraScreen(vm: SnapViewModel, ui: UiState, banners: List<UiLogic.BannerUi>
     var target by remember { mutableStateOf<Target?>(null) }
     // The chip pick [target] was computed for: a shutter press only trusts [target] while it still matches the live pick.
     var targetPick by remember { mutableStateOf<String?>(null) }
-    val tracker = remember { LocationTracker(ctx) }
 
     val previewView = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     val cameraNow by rememberUpdatedState(camera)
@@ -157,19 +153,13 @@ fun CameraScreen(vm: SnapViewModel, ui: UiState, banners: List<UiLogic.BannerUi>
         onDispose { if (isRecording) activity?.requestedOrientation = UiLogic.recordingOrientation(false) }
     }
 
-    // Location only while this screen is visible (while-in-use permission, never background).
-    LifecycleResumeEffect(tracker) {
-        tracker.start()?.let { KLog.log(ctx, "location not started: $it") }
-        onPauseOrDispose { tracker.stop() }
-    }
-
     // What the chip shows is what the next shot gets: recomputed when the pick changes and every few seconds.
     LaunchedEffect(nextShot, folders) {
         var lastError: String? = null
         while (true) {
             try {
                 val pickNow = ctx.core.nextShotFolder.value
-                val t = withContext(Dispatchers.IO) { Capture.target(ctx, tracker.current(), pickNow) }
+                val t = withContext(Dispatchers.IO) { Capture.target(ctx, pickNow) }
                 target = t
                 targetPick = pickNow
                 lastError = null
@@ -288,22 +278,18 @@ fun CameraScreen(vm: SnapViewModel, ui: UiState, banners: List<UiLogic.BannerUi>
 
     fun newFile(prefix: String, ext: String) = File(Capture.shotsDir(ctx), prefix + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date()) + "." + ext)
 
-    fun geoNow(): GeoFix? = tracker.current()?.takeIf { UiLogic.usableFix(it.accuracyM, it.ageMs) }?.let { GeoFix(it.lat, it.lon, it.accuracyM) }
-
     fun takePhoto() {
         val ic = imageCapture ?: return
         val file = newFile("IMG_", "jpg")
         val folderId = UiLogic.shotFolder(ctx.core.nextShotFolder.value, folders.map { it.id }, target?.folderId, targetPick)
-        val fix = tracker.current()
-        val geo = geoNow()
         val at = System.currentTimeMillis()
         // Before the camera writes the file: a process death after that leaves a shot recover() can still route and date.
-        ShotMeta.write(ctx, file, ShotMeta(folderId, at, geo))
+        ShotMeta.write(ctx, file, ShotMeta(folderId, at))
         shutterFlash = true
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         Capture.shotTaken(ctx)
         ic.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), main, object : ImageCapture.OnImageSavedCallback {
-            override fun onImageSaved(r: ImageCapture.OutputFileResults) = handOff(vm, ctx, file, folderId, at, geo, fix, false)
+            override fun onImageSaved(r: ImageCapture.OutputFileResults) = handOff(vm, ctx, file, folderId, at, false)
             override fun onError(e: ImageCaptureException) {
                 file.delete()
                 ShotMeta.delete(ctx, file)
@@ -322,10 +308,8 @@ fun CameraScreen(vm: SnapViewModel, ui: UiState, banners: List<UiLogic.BannerUi>
         val vc = videoCapture ?: return
         val file = newFile("VID_", "mp4")
         val folderId = UiLogic.shotFolder(ctx.core.nextShotFolder.value, folders.map { it.id }, target?.folderId, targetPick)
-        val fix = tracker.current()
-        val geo = geoNow()
         val at = System.currentTimeMillis()
-        ShotMeta.write(ctx, file, ShotMeta(folderId, at, geo)) // before recording starts: a killed process leaves a file recover() can route
+        ShotMeta.write(ctx, file, ShotMeta(folderId, at)) // before recording starts: a killed process leaves a file recover() can route
         var pending = vc.output.prepareRecording(ctx, FileOutputOptions.Builder(file).build())
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) pending = pending.withAudioEnabled()
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -344,7 +328,7 @@ fun CameraScreen(vm: SnapViewModel, ui: UiState, banners: List<UiLogic.BannerUi>
                         ctx.core.reportError("video: error ${ev.error} ${ev.cause?.message.orEmpty()}")
                         vm.say("Video stopped: ${videoErrorText(ev.error)}")
                     }
-                    if (file.length() > 0) handOff(vm, ctx, file, folderId, at, geo, fix, true) else {
+                    if (file.length() > 0) handOff(vm, ctx, file, folderId, at, true) else {
                         file.delete()
                         ShotMeta.delete(ctx, file)
                     }
@@ -458,7 +442,7 @@ fun CameraScreen(vm: SnapViewModel, ui: UiState, banners: List<UiLogic.BannerUi>
 
     if (showFolders) {
         FolderSheet(
-            title = "Next shot goes to", folders = folders, currentId = nextShot, autoLabel = "Automatic (by place)",
+            title = "Next shot goes to", folders = folders, currentId = nextShot, autoLabel = "Automatic (Inbox)",
             onPick = { id ->
                 ctx.core.nextShotFolder.value = id
                 showFolders = false
@@ -471,14 +455,11 @@ fun CameraScreen(vm: SnapViewModel, ui: UiState, banners: List<UiLogic.BannerUi>
 private const val PREF_MIC_ASKED = "mic_asked"
 
 /** Hand a finished file to the core on the process scope: it carries on if the user leaves the screen. */
-private fun handOff(vm: SnapViewModel, ctx: android.content.Context, file: File, folderId: String?, atMs: Long, geo: GeoFix?, fix: LocationFix?, video: Boolean) {
+private fun handOff(vm: SnapViewModel, ctx: android.content.Context, file: File, folderId: String?, atMs: Long, video: Boolean) {
     ctx.core.scope.launch {
         try {
-            // No folder known at the press (the chip was still being recomputed): decide it now by the place rule, never the live pick (that is for the next shot).
-            val folder = folderId ?: runCatching { Capture.target(ctx, fix, null).folderId }.getOrNull()
-            // What the shot was meant for stays next to the file, so a retry by Capture.recover keeps folder, time and place.
-            ShotMeta.write(ctx, file, ShotMeta(folder, atMs, geo))
-            Capture.add(ctx, file, file.name, folder, atMs, geo, imported = false, video = video)
+            // No folder known at the press (the chip was still being recomputed): Inbox, never the live pick (that is for the next shot).
+            Capture.add(ctx, file, file.name, folderId, atMs, imported = false, video = video)
             vm.refreshLatest()
         } catch (e: Exception) {
             // The file stays in shots/ and Capture.recover retries it: nothing is lost.
@@ -516,17 +497,17 @@ private fun ScrimIconBtn(icon: Int, desc: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FolderChip(chip: UiLogic.ChipUi, enabled: Boolean, onClick: () -> Unit) {
+private fun FolderChip(folder: String, enabled: Boolean, onClick: () -> Unit) {
     Row(
         // Long names (and large font sizes) shorten the name, never push the arrow out of the chip.
         Modifier.widthIn(max = 320.dp).defaultMinSize(minHeight = Touch).clip(RoundedCornerShape(50)).background(Scrim)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(start = 14.dp, end = 8.dp).semantics { contentDescription = "Next shot goes to ${chip.text}. Tap to change" },
+            .padding(start = 14.dp, end = 8.dp).semantics { contentDescription = "Next shot goes to $folder. Tap to change" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ico(if (chip.noLocation) R.drawable.ic_location_off else R.drawable.ic_folder, null, tint = Color.White, size = 20)
+        Ico(R.drawable.ic_folder, null, tint = Color.White, size = 20)
         Spacer(Modifier.width(6.dp))
-        Text(chip.text, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(folder, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         if (enabled) Ico(R.drawable.ic_arrow_drop_down, null, tint = Color.White) else Spacer(Modifier.width(8.dp))
     }
 }

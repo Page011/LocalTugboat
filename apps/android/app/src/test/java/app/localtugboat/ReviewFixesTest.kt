@@ -9,27 +9,22 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.tugboat_ffi.GeoFix
 
 /** Regression tests for fixes that have a pure part: shot metadata, EXIF orientation, share-import tokens, orphan sweep. */
 class ReviewFixesTest {
     // ---- shot meta (a failed hand-off keeps what the shot was meant for) ----
 
-    @Test fun shot_meta_round_trips_with_a_place() {
-        val m = ShotMeta.decode(ShotMeta("folder-1", 1_700_000_123_456L, GeoFix(-30.5123, 151.6543, 12.5)).encode())
+    @Test fun shot_meta_round_trips() {
+        val m = ShotMeta.decode(ShotMeta("folder-1", 1_700_000_123_456L).encode())
         assertNotNull(m)
         assertEquals("folder-1", m!!.folderId)
         assertEquals(1_700_000_123_456L, m.atMs)
-        assertEquals(-30.5123, m.geo!!.lat, 0.0)
-        assertEquals(151.6543, m.geo!!.lon, 0.0)
-        assertEquals(12.5, m.geo!!.accuracyM, 0.0)
     }
 
-    @Test fun shot_meta_round_trips_without_a_place_and_without_a_folder() {
-        val m = ShotMeta.decode(ShotMeta(null, 42L, null).encode())!!
+    @Test fun shot_meta_round_trips_without_a_folder() {
+        val m = ShotMeta.decode(ShotMeta(null, 42L).encode())!!
         assertNull(m.folderId)
         assertEquals(42L, m.atMs)
-        assertNull(m.geo)
     }
 
     @Test fun a_missing_or_corrupt_meta_is_null_never_a_crash() {
@@ -43,12 +38,10 @@ class ReviewFixesTest {
         assertNull(ShotMeta.decode("garbage \t without any equals sign"))
     }
 
-    @Test fun a_half_written_place_is_dropped_but_folder_and_time_stay() {
-        val m = ShotMeta.decode("atMs=7\nfolderId=f\nlat=1.0\n")!!
+    @Test fun old_lat_and_lon_lines_are_ignored_and_folder_and_time_stay() {
+        val m = ShotMeta.decode("atMs=7\nfolderId=f\nlat=-30.5123\nlon=151.6543\naccuracyM=12.5\n")!!
         assertEquals("f", m.folderId)
         assertEquals(7L, m.atMs)
-        assertNull(m.geo)
-        assertNull(ShotMeta.decode("atMs=7\nlat=NaN\nlon=1\naccuracyM=1")!!.geo)
     }
 
     @Test fun the_meta_file_sits_in_a_subfolder_so_recover_does_not_take_it_for_a_shot() {
@@ -95,7 +88,7 @@ class ReviewFixesTest {
             val meta = File(dir, "meta").apply { mkdirs() }
             val now = 10_000_000L
             fun meta(name: String, ageMs: Long) = File(meta, "$name.properties").apply {
-                writeText(ShotMeta("inbox", 1L, null).encode())
+                writeText(ShotMeta("inbox", 1L).encode())
                 setLastModified(now - ageMs)
             }
             val orphanOld = meta("IMG_old.jpg", 120_000)

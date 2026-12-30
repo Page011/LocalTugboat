@@ -180,7 +180,7 @@ fun FileFace(item: uniffi.tugboat_ffi.ItemInfo, modifier: Modifier = Modifier) {
 }
 
 /**
- * Bottom sheet to pick a folder. [autoLabel] non-null adds a first row (the rule-based choice).
+ * Bottom sheet to pick a folder. [autoLabel] non-null adds a first row (no pick).
  * [currentId] gets a check mark and a "Current" word, so the choice is not colour or icon alone.
  */
 @OptIn(ExperimentalMaterial3Api::class)

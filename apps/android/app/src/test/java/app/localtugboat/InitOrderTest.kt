@@ -31,7 +31,7 @@ class InitOrderTest {
     }
 
     @Test fun after_a_remote_unpair_onboarding_starts_at_the_scanner_not_the_done_screen() {
-        val rows = UiLogic.permRows(PermState(true, false, LocationAccess.NONE, true, true, batteryExempt = false), emptySet(), 34)
+        val rows = UiLogic.permRows(PermState(true, false, true, true, batteryExempt = false), emptySet(), 34)
         val before = UiLogic.onboardingStep(rows, true, PairUi.Done("Office PC"))
         assertEquals(OnboardingStep.DONE, before) // the bug: this is what the phone showed
         assertEquals(OnboardingStep.SCAN, UiLogic.onboardingStep(rows, true, UiLogic.pairingAfterUnpair(PairUi.Done("Office PC"))))
