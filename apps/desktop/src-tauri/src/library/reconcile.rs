@@ -358,7 +358,12 @@ impl Inner {
         let mut st = lock(&self.st);
         let mut rep = PassReport::default();
         let mut errors: Vec<String> = Vec::new();
+        let asked = st.pause == Some(PauseKind::Bulk);
         self.pass_inner(&mut st, full, now, force_bin, &mut rep, &mut errors);
+        if asked && st.pause.is_none() {
+            // The question is over in this pass, which still skipped the new files: look again soon.
+            rep.retry_after = Some(self.opts.stable_for);
+        }
         // A failed step (a folder not known yet, a locked file) is tried again soon: the watcher
         // sends no event when nothing on disk changes.
         if !errors.is_empty() && rep.retry_after.is_none() {

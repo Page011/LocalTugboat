@@ -906,6 +906,30 @@ fn more_than_twenty_missing_files_pause_and_ask_instead_of_binning() {
     assert_eq!(r.items().iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["new.jpg"], "resumed: the waiting file is imported");
 }
 
+// A file added while the question is open is skipped, and no change on disk announces it again afterwards.
+#[test]
+fn a_file_added_while_it_asks_is_looked_at_once_the_missing_ones_are_back() {
+    let mut r = Rig::new();
+    fill(&mut r, 25);
+    let away = r.root.with_file_name("away");
+    std::fs::create_dir(&away).unwrap();
+    let names: Vec<String> = (0..25).map(|i| format!("p{i:02}.jpg")).collect();
+    for n in &names {
+        std::fs::rename(r.root.join(n), away.join(n)).unwrap();
+    }
+    r.scan(1);
+    assert!(matches!(r.lib.status().health, LibraryHealth::BulkMissing { .. }));
+    r.write("new.jpg", 99);
+    assert_eq!(r.scan(1).retry_after, None, "no scan after scan while it asks");
+    for n in &names {
+        std::fs::rename(away.join(n), r.root.join(n)).unwrap();
+    }
+    assert!(r.scan(1).retry_after.is_some());
+    assert_eq!(r.lib.status().health, LibraryHealth::Ready);
+    r.settle();
+    assert_eq!(r.item("new.jpg").name, "new.jpg");
+}
+
 #[test]
 fn keep_waiting_then_the_files_return_means_nothing_is_lost() {
     let mut r = Rig::new();

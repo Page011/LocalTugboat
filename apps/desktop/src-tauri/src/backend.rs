@@ -448,6 +448,7 @@ impl Backend {
 
     pub fn library_resolve_missing(&self, bin: bool) -> CmdResult<()> {
         self.library.resolve_missing(bin)?;
+        self.library_rescan(); // files that came while the question was open were skipped
         Ok(())
     }
 
