@@ -366,13 +366,16 @@ impl Inner {
         }
         // A failed step (a folder not known yet, a locked file) is tried again soon: the watcher
         // sends no event when nothing on disk changes.
-        if !errors.is_empty() && rep.retry_after.is_none() {
-            rep.retry_after = Some(self.opts.stable_for.max(Duration::from_secs(5)));
+        let soon = self.opts.stable_for.max(Duration::from_secs(5));
+        if !errors.is_empty() {
+            rep.retry_after.get_or_insert(soon);
         }
         let watcher_error = st.watcher_error.clone();
         st.last_error = errors.into_iter().next().or(watcher_error).or_else(|| leftover_message(&mut st));
         st.last_scan_at = Some(unix_ms());
-        self.persist(&mut st);
+        if !self.persist(&mut st) {
+            rep.retry_after.get_or_insert(soon);
+        }
         self.publish(&mut st);
         rep
     }
@@ -388,8 +391,8 @@ impl Inner {
         }
     }
 
-    /// Write the directory map to library.json when it changed.
-    fn persist(&self, st: &mut State) {
+    /// Write the directory map and the open question to library.json when they changed. False = the save failed.
+    fn persist(&self, st: &mut State) -> bool {
         let dirs = self.place.dirs();
         self.place.take_dirty();
         let asked = st.bulk.iter().flat_map(|b| b.ids.iter().copied()).collect();
@@ -399,9 +402,13 @@ impl Inner {
             let next = config::LibraryConfig { dirs, asked, ..st.cfg.clone() };
             match next.save(&self.data_dir) {
                 Ok(()) => st.cfg = next,
-                Err(e) => st.last_error = Some(format!("CANNOT SAVE LIBRARY CONFIG - {e}")),
+                Err(e) => {
+                    st.last_error = Some(format!("CANNOT SAVE LIBRARY CONFIG - {e}"));
+                    return false;
+                }
             }
         }
+        true
     }
 
     fn set_pause(&self, st: &mut State, kind: Option<PauseKind>, reason: Option<String>) {

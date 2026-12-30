@@ -906,6 +906,21 @@ fn more_than_twenty_missing_files_pause_and_ask_instead_of_binning() {
     assert_eq!(r.items().iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["new.jpg"], "resumed: the waiting file is imported");
 }
 
+// The question is kept in library.json for the next start: a save that failed is tried again soon.
+#[test]
+fn a_question_that_could_not_be_saved_is_saved_soon() {
+    let mut r = Rig::new();
+    fill(&mut r, 25);
+    for i in 0..25 {
+        std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
+    }
+    let blocker = block_config_save(&r.data);
+    assert!(r.scan(1).retry_after.is_some());
+    std::fs::remove_dir(&blocker).unwrap();
+    assert_eq!(r.scan(5).retry_after, None);
+    assert_eq!(LibraryConfig::load(&r.data).unwrap().asked.len(), 25);
+}
+
 // A file added while the question is open is skipped, and no change on disk announces it again afterwards.
 #[test]
 fn a_file_added_while_it_asks_is_looked_at_once_the_missing_ones_are_back() {
