@@ -1810,6 +1810,27 @@ fn a_rename_made_on_the_other_device_renames_the_file_and_a_clash_suffix_is_not_
     assert_eq!(r.item("fresh.jpg").id, id);
 }
 
+// The folder is there but cannot be listed: one try per event or rescan, never one right after the other.
+#[test]
+fn a_library_folder_that_cannot_be_read_is_not_scanned_in_a_loop() {
+    let r = Rig::new();
+    let everyone = "*S-1-1-0";
+    let acl = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&r.root).args(args).output().unwrap().status.success());
+    acl(&["/deny", &format!("{everyone}:(RD)")]);
+    let worker = r.lib.start();
+    worker.request_scan(false);
+    let mut scans = std::collections::HashSet::new();
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(20));
+        scans.insert(r.lib.status().last_scan_at);
+    }
+    drop(worker);
+    let health = r.lib.status().health;
+    acl(&["/remove:d", everyone]);
+    assert!(matches!(health, LibraryHealth::Missing { .. }), "{health:?}");
+    assert!(scans.len() <= 4, "{} scans in a second", scans.len());
+}
+
 #[test]
 fn the_watcher_keeps_working_after_the_library_folder_goes_away_and_returns() {
     let r = Rig::new();

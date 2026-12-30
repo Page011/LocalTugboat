@@ -143,8 +143,11 @@ fn run(inner: std::sync::Arc<Inner>, rx: mpsc::Receiver<Msg>, tx: Sender<Msg>) {
             watcher = current.as_deref().and_then(|r| start_watcher(r, tx.clone(), &inner));
             watched = current;
             // Look again: a file that came after the pass above and before this new watcher made no event,
-            // and that pass showed the watcher error as it was before.
-            let _ = tx.send(Msg::Scan(false));
+            // and that pass showed the watcher error as it was before. Not while the folder cannot be read:
+            // every pass would then ask for the next one.
+            if super::lock(&inner.st).pause != Some(super::PauseKind::Missing) {
+                let _ = tx.send(Msg::Scan(false));
+            }
         }
         if full {
             *last_full = now;
