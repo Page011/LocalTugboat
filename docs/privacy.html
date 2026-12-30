@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy - Local Tugboat</title>
+<meta name="description" content="What Local Tugboat for Android and Windows accesses, stores and sends. Short answer: your files stay on your own devices.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" href="img/tugboat-play-512.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="img/tugboat-play-512.png" width="36" height="36" alt=""><span>Local Tugboat</span><span class="dot" aria-hidden="true"></span></a>
+    <nav class="site" aria-label="Main">
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="help.html">Help</a></li>
+        <li><a href="privacy.html" aria-current="page">Privacy</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+    <h1>Privacy policy</h1>
+    <p><span class="chip">Effective 2026-11-23</span></p>
+    <p class="lead">Your photos and files go from your phone to your PC over your own Wi-Fi. They are not sent to the developer or to anyone else.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <ul>
+        <li><a href="#who">Who publishes this</a></li>
+        <li><a href="#summary">In short</a></li>
+        <li><a href="#permissions">What the Android app accesses, and why</a></li>
+        <li><a href="#stored">What is stored, and where</a></li>
+        <li><a href="#network">Network use</a></li>
+        <li><a href="#update">Internet use</a></li>
+        <li><a href="#location">Location</a></li>
+        <li><a href="#children">Children</a></li>
+        <li><a href="#delete">How to delete your data</a></li>
+        <li><a href="#changes">Changes to this policy</a></li>
+        <li><a href="#contact">Contact</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="who">Who publishes this</h2>
+    <p>Local Tugboat (the Android app, listed on Google Play as "Local Tugboat", and the Windows app) is published by an independent developer, GitHub account <a href="https://github.com/Page011">Page011</a>. The source code is public at <a href="https://github.com/Page011/LocalTugboat">github.com/Page011/LocalTugboat</a>. In this policy "we" means that developer.</p>
+
+    <h2 id="summary">In short</h2>
+    <ul>
+      <li>We run no server for Local Tugboat. We do not receive your files, photos, location or any other data.</li>
+      <li>There is no account, no advertising and no analytics.</li>
+      <li>Phone and PC talk only to each other, on your local network.</li>
+      <li>Everything the apps store stays on your phone and your PC. Files leave when you delete them or when they expire.</li>
+      <li>The only internet use is the Windows app's daily check for a newer version, which you can turn off. It sends nothing about you or your files. See <a href="#update">Internet use</a>.</li>
+    </ul>
+
+    <h2 id="permissions">What the Android app accesses, and why</h2>
+    <p>The app asks only for what it needs. Camera and local network are needed to link a PC. Notifications and location are optional.</p>
+    <div class="table-scroll">
+    <table>
+      <thead><tr><th scope="col">Permission</th><th scope="col">Why</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Camera</th><td>Take photos and record video in the app, and scan the QR code that links a PC. Photos and video are kept on your devices only.</td></tr>
+        <tr><th scope="row">Microphone</th><td>Sound in videos. Only if you allow it. Without it, videos have no sound.</td></tr>
+        <tr><th scope="row">Location (precise and approximate)</th><td>Optional. Saved with a shot when a good position is available, and used by place rules to choose its folder. Read only while the camera screen is open. See <a href="#location">Location</a>.</td></tr>
+        <tr><th scope="row">Local network</th><td>Android 17 and newer require this permission for traffic to devices on your own network. Without it, sync cannot work.</td></tr>
+        <tr><th scope="row">Internet, network state, Wi-Fi state, Wi-Fi multicast</th><td>Android requires these for the phone to open a connection to your PC, notice when Wi-Fi changes, and look for your PC on the local network. They are used only on the local network.</td></tr>
+        <tr><th scope="row">Notifications</th><td>Show that sync is running, and alert you when there is a problem, such as low phone storage.</td></tr>
+        <tr><th scope="row">Foreground service (connected device)</th><td>Keeps the link to your PC alive while the app is closed, so photos sync without opening the app. You can turn this off in Settings ("Stay connected in background").</td></tr>
+        <tr><th scope="row">Run at start-up</th><td>Restart that sync service after the phone restarts, if a PC is linked.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>The app does not ask for access to your photo library or storage. Files that other apps share to Tugboat are copied in when you choose Share.</p>
+    <p>The QR scanner uses Google's ML Kit barcode scanning with a model bundled in the app. It runs on the phone. The app leaves out the part of ML Kit that would send usage data to Google, so no ML Kit usage data leaves the phone.</p>
+
+    <h2 id="stored">What is stored, and where</h2>
+    <h3>On your phone</h3>
+    <ul>
+      <li>Your photos, videos and files, a database of what is in which folder, thumbnails, logs, and the key that identifies your phone.</li>
+      <li>All of it sits in the app's private storage. Android removes it when you uninstall the app.</li>
+      <li>The phone's key is protected by the Android Keystore.</li>
+      <li>The app is excluded from Android cloud backup and device-to-device transfer.</li>
+      <li>If you choose Save to gallery, a copy goes to Pictures/Tugboat or Movies/Tugboat on the phone.</li>
+    </ul>
+    <h3>On your PC</h3>
+    <ul>
+      <li>Your library folder (<code>%USERPROFILE%\Local Tugboat</code> by default), a database, thumbnails and logs in <code>%LOCALAPPDATA%\Local Tugboat</code>, and the Bin.</li>
+      <li>The PC's key is kept in Windows Credential Manager.</li>
+    </ul>
+    <h3>Logs</h3>
+    <p>Logs hold events and error texts. Some error lines can include a file or folder name. They stay on the device. On the phone, Export log builds a text file and opens the Android share sheet. You choose where it goes. Tugboat sends it nowhere. The exported file also holds the app version, Android version and phone model.</p>
+
+    <h2 id="network">Network use</h2>
+    <p>Phone and PC connect directly over your local network, using an encrypted connection (QUIC with TLS). Only devices you linked can connect. Received files are checked with hashes.</p>
+    <p>Tugboat uses no relay server and no internet address lookup. It refuses addresses that are not on your local network. It does not use mobile data to reach your PC.</p>
+    <p>Nothing is sent to the developer or to any third party.</p>
+
+    <h2 id="update">Internet use</h2>
+    <p>The Windows app has one internet use: the update check. About two minutes after it starts, then once a day while it runs (at most once a day in all, even if you restart it), the app makes an ordinary HTTPS request to GitHub for the small file that names the newest published version. It also asks soon after a linked device refuses the PC because the PC is on an older version, at most once an hour. If a newer version is published, the app downloads the installer from GitHub in the same way and checks its digital signature. Nothing is installed until you click Install.</p>
+    <p>What is sent: only the request itself. GitHub sees your IP address and the app's user agent (<code>tauri-plugin-updater</code> and its version), as it would for any web request, and handles them under GitHub's terms. The app sends nothing about you, your PC, your phone or your files: no account, no device name, no identifier, no file name and no list of what is installed. Nothing goes to the developer.</p>
+    <p>To turn it off, clear Check for updates in Settings. It is on by default and the choice is kept on that PC only. While it is off, the app makes no internet connection at all.</p>
+    <p>The Windows installer may download Microsoft's WebView2 runtime during install, if it is missing from your PC. That is Microsoft's component and falls under Microsoft's terms.</p>
+    <p>Windows components the app uses, such as WebView2 and SmartScreen, follow your Windows settings and Microsoft's terms.</p>
+    <p>The Android app makes no internet connections of its own to anything but your PC on the local network, and does not check for updates itself. Google Play does that.</p>
+
+    <h2 id="location">Location</h2>
+    <ul>
+      <li>Location is optional. The app works without it.</li>
+      <li>The phone reads its position only while the camera screen is open, and only with the "while in use" permission. It never reads it in the background.</li>
+      <li>Place rules use the position to choose which folder a new shot goes to. If the position is too old or too rough, the shot goes to Unsorted.</li>
+      <li>When the position is good enough, it is saved with that shot in the app's database (latitude, longitude, accuracy). That record syncs to your linked PC. It does not leave your devices.</li>
+      <li>Tugboat does not write location into your photo or video files.</li>
+      <li>Files you share into Tugboat from other apps are copied as they are. If such a file already holds a location, it keeps it.</li>
+    </ul>
+
+    <h2 id="children">Children</h2>
+    <p>Local Tugboat is not made for children. We do not knowingly collect information from anyone, including children, because we do not collect information at all. Photos taken in the app stay on the devices you link.</p>
+
+    <h2 id="delete">How to delete your data</h2>
+    <ul>
+      <li><strong>One item:</strong> Delete it, then choose Delete forever in the Bin. The file is removed and can never be restored. A small record stays in the app's database on each device (name, size, dates and any saved location) so the item cannot come back. Uninstalling the app removes it. Delete forever reaches each other linked device the next time it syncs. Empty Bin does this for everything in the Bin. Items you delete without Delete forever are removed when the Bin time ends (7 days by default).</li>
+      <li><strong>Phone, everything:</strong> uninstall the app. Android removes the app's data. Copies you saved with Save to gallery stay in Pictures/Tugboat and Movies/Tugboat. Delete those in your gallery app.</li>
+      <li><strong>PC, everything:</strong> uninstall Local Tugboat. Then check the library folder (<code>%USERPROFILE%\Local Tugboat</code> or the folder you chose) and <code>%LOCALAPPDATA%\Local Tugboat</code>, and delete them if you want your files gone.</li>
+      <li><strong>Stop sharing with a PC:</strong> unlink it. See the <a href="help.html#unlink">help page</a>. Files already synced stay on both devices until you delete them.</li>
+    </ul>
+    <p>We hold no copy of your data, so there is nothing for us to delete.</p>
+
+    <h2 id="changes">Changes to this policy</h2>
+    <p>If the apps change what they access or send, this page changes first. The effective date at the top shows the latest version. Earlier versions are in the public history of the <a href="https://github.com/Page011/LocalTugboat">repository</a>.</p>
+
+    <h2 id="contact">Contact</h2>
+    <p>Open an issue at <a href="https://github.com/Page011/LocalTugboat/issues">github.com/Page011/LocalTugboat/issues</a>. Issues are public, so do not include private details or files. For a private question, use the developer contact on the Google Play listing.</p>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <ul>
+      <li><a href="index.html">Home</a></li>
+      <li><a href="help.html">Help</a></li>
+      <li><a href="https://github.com/Page011/LocalTugboat">Source on GitHub</a></li>
+      <li><a href="https://github.com/Page011/LocalTugboat/issues">Report a problem</a></li>
+    </ul>
+    <p>Open source, Apache-2.0 licence.</p>
+  </div>
+</footer>
+</body>
+</html>
