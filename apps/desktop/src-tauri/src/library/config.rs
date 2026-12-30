@@ -7,11 +7,12 @@
 //! (that would orphan every item's file path).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
+use tugboat_core::ItemId;
 
 pub const FILE_NAME: &str = "library.json";
 /// Hidden folder at the library root: identity marker and in-progress downloads only.
@@ -60,6 +61,9 @@ pub struct LibraryConfig {
     /// Non-photo files that were in the library before 0.2.0 (see `LegacyFile`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub legacy: Vec<LegacyFile>,
+    /// The files an unanswered missing-files prompt named, so a restart asks again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub asked: BTreeSet<ItemId>,
 }
 
 #[derive(Debug, thiserror::Error)]

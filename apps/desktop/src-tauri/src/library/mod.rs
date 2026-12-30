@@ -80,7 +80,7 @@ pub enum LibraryHealth {
     Ready,
     /// Folder or its identity marker is gone: sync is paused.
     Missing { path: String },
-    /// Too many files vanished at once: sync is paused until the user decides.
+    /// Files vanished, too many at once or with an old library: sync is paused until the user decides.
     BulkMissing { missing: u32, total: u32 },
 }
 
@@ -202,12 +202,15 @@ impl Library {
                 Err(why) => tracing::info!("default library folder not used: {why}"),
             }
         }
+        // The counts are placeholders: the first scan makes them again before anything is shown.
+        let asked = cfg.asked.len() as u32;
+        let bulk = (asked > 0).then(|| Bulk { missing: asked, total: asked, ids: cfg.asked.iter().copied().collect() });
         let st = State {
             cfg,
             legacy_closed: false,
             pause: None,
             pause_reason: None,
-            bulk: None,
+            bulk,
             not_synced: Vec::new(),
             pending: HashMap::new(),
             ids: HashMap::new(),

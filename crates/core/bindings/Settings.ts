@@ -13,11 +13,13 @@ bin_days: number,
  */
 storage_guard_bytes: number, 
 /**
- * PC rescan: pause when more than this many files are missing. Default 20.
+ * PC rescan: pause when more than this many files are missing, and with them more than
+ * `missing_pause_pct` percent of the library. Default 20.
  */
 missing_pause_files: number, 
 /**
- * PC rescan: pause when more than this percent of the library is missing. Default 10.
+ * PC rescan: the percent limit that goes with `missing_pause_files` (both must be passed).
+ * Default 10.
  */
 missing_pause_pct: number, 
 /**

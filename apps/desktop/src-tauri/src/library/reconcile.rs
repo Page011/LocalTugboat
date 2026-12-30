@@ -10,8 +10,9 @@
 //!    stable; held files seen nowhere -> missing.
 //! 4. Missing files go through the bulk guard BEFORE anything is binned.
 //!
-//! Never treated as missing: a file in a directory that could not be listed, a file the
-//! placement itself just moved away, a path that still exists on disk.
+//! Never treated as missing: a file in a directory that could not be listed (unless an open
+//! prompt already named it), a file the placement itself just moved away, a path that still
+//! exists on disk.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -386,13 +387,14 @@ impl Inner {
     fn persist(&self, st: &mut State) {
         let dirs = self.place.dirs();
         self.place.take_dirty();
-        if st.cfg.dirs != dirs {
+        let asked = st.bulk.iter().flat_map(|b| b.ids.iter().copied()).collect();
+        if st.cfg.dirs != dirs || st.cfg.asked != asked {
             // The in-memory copy changes only when the file did: after a failed save the next
             // pass sees the difference again and retries, instead of believing it is saved.
-            let old = std::mem::replace(&mut st.cfg.dirs, dirs);
-            if let Err(e) = st.cfg.save(&self.data_dir) {
-                st.cfg.dirs = old;
-                st.last_error = Some(format!("CANNOT SAVE LIBRARY CONFIG - {e}"));
+            let next = config::LibraryConfig { dirs, asked, ..st.cfg.clone() };
+            match next.save(&self.data_dir) {
+                Ok(()) => st.cfg = next,
+                Err(e) => st.last_error = Some(format!("CANNOT SAVE LIBRARY CONFIG - {e}")),
             }
         }
     }
@@ -521,6 +523,9 @@ impl Inner {
         let in_root = |p: &Path| is_inside(&root, p);
         let unreadable = &w.unreadable;
         let hidden = &phase.hidden;
+        // A file an open prompt named stays missing until it is seen again: a pass that cannot look
+        // into its folder must not end the prompt.
+        let named = |item: ItemId| !force_bin && st.bulk.as_ref().is_some_and(|b| b.ids.contains(&item));
         let mut missing: Vec<usize> = (0..held.len())
             .filter(|&i| !matched[i])
             .filter(|&i| {
@@ -528,10 +533,11 @@ impl Inner {
                 in_root(p)
                     && !p.exists()
                     && !self.place.recently_departed(p)
-                    && !p.parent().and_then(|d| d.file_name()).is_some_and(|d| {
-                        let d = d.to_string_lossy().to_lowercase();
-                        unreadable.contains(&d) || hidden.contains(&d)
-                    })
+                    && (named(held[i].item)
+                        || !p.parent().and_then(|d| d.file_name()).is_some_and(|d| {
+                            let d = d.to_string_lossy().to_lowercase();
+                            unreadable.contains(&d) || hidden.contains(&d)
+                        }))
             })
             .collect();
 
@@ -1106,15 +1112,20 @@ impl Inner {
             }
         };
         let n = ids.len() as u32;
-        let over = n > settings.missing_pause_files || (n as u64) * 100 > settings.missing_pause_pct as u64 * total as u64;
-        if over && !force {
+        // Both limits must be passed: a few files of a small library, or a small share of a big
+        // one, are ordinary deletes.
+        let over = n > settings.missing_pause_files && (n as u64) * 100 > settings.missing_pause_pct as u64 * total as u64;
+        // An open prompt holds until every file it named is back or the user decides: files put
+        // back in steps must not bring the rest under the limits and into the Bin.
+        let asked = st.bulk.as_ref().is_some_and(|b| ids.iter().any(|i| b.ids.contains(i)));
+        if (over || asked) && !force {
             st.bulk = Some(Bulk { missing: n, total, ids: ids.iter().copied().collect() });
             self.set_pause(st, Some(PauseKind::Bulk), Some(format!("{n} FILES MISSING - move them to the Bin or keep waiting")));
             return;
         }
         // The user confirmed the files the prompt named. Files that went missing after the
-        // prompt are not part of that decision: they are counted again by the next pass, which
-        // asks again.
+        // prompt are not part of that decision: they are counted again by the next pass, under the
+        // same limits.
         let confirmed = if force { st.bulk.take().map(|b| b.ids) } else { None };
         st.bulk = None;
         if st.pause == Some(PauseKind::Bulk) {
@@ -1204,7 +1215,8 @@ impl Inner {
             return Ok(()); // keep waiting: sync stays paused; the next scan re-counts
         }
         let mut st = lock(&self.st);
-        if st.bulk.is_none() {
+        // Only a prompt that is on screen: choose() can leave one the next scan has yet to show.
+        if st.pause != Some(PauseKind::Bulk) {
             return Err(CmdError::new("invalid", "NOTHING TO DECIDE - no files are missing"));
         }
         let mut rep = PassReport::default();
@@ -1335,7 +1347,7 @@ impl Inner {
         // (file, its place in the new library, copied?). Files whose source is already gone (the
         // old drive died, or one was deleted since the last scan) are not copied: their record
         // moves to the new place and the next scan finds them missing, where the bulk guard asks
-        // the user before anything is binned.
+        // the user before anything is binned (the open prompt set below).
         let mut items: Vec<(HeldFile, PathBuf, bool)> = Vec::new();
         // Remove what this attempt put in the new library: the copy (when there is one) and the
         // subfolder made for it when empty, or the library folder would no longer be empty and
@@ -1447,7 +1459,8 @@ impl Inner {
         st.mtimes.clear();
         st.pending.clear();
         st.rejected.clear();
-        st.bulk = None;
+        let lost: HashSet<ItemId> = st.cfg.asked.iter().copied().collect();
+        st.bulk = (!lost.is_empty()).then(|| Bulk { missing: lost.len() as u32, total: items.len() as u32, ids: lost });
         st.pause = None;
         st.pause_reason = None;
         self.core.set_paused(None);
@@ -1484,7 +1497,9 @@ impl Inner {
             e.id = None;
         }
         self.place.replace_dirs(dirs.clone());
-        st.cfg = config::LibraryConfig { path: Some(path.to_path_buf()), id: Some(id), dirs, legacy_done: true, legacy: Vec::new() };
+        // However few files were lost with the old library, ask: this PC has no copy to restore.
+        let asked = items.iter().filter(|(_, _, copied)| !copied).map(|(h, _, _)| h.item).collect();
+        st.cfg = config::LibraryConfig { path: Some(path.to_path_buf()), id: Some(id), dirs, legacy_done: true, legacy: Vec::new(), asked };
         st.cfg.save(&self.data_dir)?;
         Ok(())
     }
