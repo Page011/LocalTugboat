@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help - Local Tugboat</title>
+<meta name="description" content="How to link your phone to your PC, and what to do when sync does not work.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" href="img/tugboat-play-512.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="img/tugboat-play-512.png" width="36" height="36" alt=""><span>Local Tugboat</span><span class="dot" aria-hidden="true"></span></a>
+    <nav class="site" aria-label="Main">
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="help.html" aria-current="page">Help</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+    <h1>Help</h1>
+    <p class="lead">Linking, fixing sync, and where your files are.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <ul>
+        <li><a href="#link">Link your phone to your PC</a></li>
+        <li><a href="#wifi">The same Wi-Fi rule</a></li>
+        <li><a href="#work-wifi">Work Wi-Fi that blocks devices</a></li>
+        <li><a href="#firewall">Windows Firewall</a></li>
+        <li><a href="#smartscreen">Windows SmartScreen warning</a></li>
+        <li><a href="#updates">Updates</a></li>
+        <li><a href="#five">Up to 5 PCs</a></li>
+        <li><a href="#unlink">Unlink or log out</a></li>
+        <li><a href="#files">Where your files are</a></li>
+        <li><a href="#bin">Bin and Delete forever</a></li>
+        <li><a href="#log">Export the log</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="link">Link your phone to your PC</h2>
+    <ol>
+      <li>Install Local Tugboat on the PC and open it.</li>
+      <li>Install Local Tugboat on the phone. Allow the camera and the local network when asked. Without them the phone cannot link.</li>
+      <li>On the PC, click Link phone, then Show QR code. The code works for 2 minutes.</li>
+      <li>On the phone, scan it ("Scan the QR code on your PC"). A camera app that reads the code can also open it in Tugboat.</li>
+      <li>Both screens show a 6-digit code. On the PC, check it is the same as on the phone, then click Link. The PC waits 2 minutes for that click.</li>
+    </ol>
+    <p>If you see "PAIRING BLOCKED - someone else used this code", the QR code was used twice. Show a new one and start again.</p>
+    <p>If you see "Update Tugboat on the PC" or "Update Tugboat on the phone", the two apps are on different versions. Update the one the message names.</p>
+
+    <h2 id="wifi">The same Wi-Fi rule</h2>
+    <p>Phone and PC sync only when both are on the same local network, and that network lets them talk to each other. There is no internet route and no mobile-data fallback.</p>
+    <p>When you are away from the PC, nothing is wrong. Photos wait on the phone and sync when you are back, if they have not expired by then.</p>
+    <p>Files expire on time while you are apart. A photo in the Inbox that has not synced within 24 hours moves to the phone's Bin and does not reach the PC, unless you restore it before the Bin time ends (7 days by default). Going away for longer? Mark photos Keep, or put them in the Keep folder.</p>
+
+    <h2 id="work-wifi">Work Wi-Fi that blocks devices</h2>
+    <p>Some work, school and guest networks stop devices from reaching each other. Tugboat cannot get round that. The phone shows the red banner "PC NOT FOUND" (or "NO PC FOUND" if you linked several PCs), and the PC tray icon shows offline.</p>
+    <p>What to do:</p>
+    <ul>
+      <li>Put the phone and the PC on a network that lets devices talk to each other, such as your home Wi-Fi.</li>
+      <li>On a managed network, ask whoever runs it to allow device-to-device traffic.</li>
+    </ul>
+
+    <h2 id="firewall">Windows Firewall</h2>
+    <p>The installer adds one Windows Firewall rule named "Local Tugboat". It allows inbound UDP for the Tugboat program only, on Private and Public networks. It is removed when you uninstall. The PC listens on UDP port 47300 by default.</p>
+    <p>If the rule is missing, the PC shows a red banner: "WINDOWS FIREWALL IS BLOCKING TUGBOAT". Click Fix (Windows asks for administrator rights), then Check again. The installer's rule does not cover the Domain network profile; Fix adds it while the PC is on a work domain. If the banner says "FIREWALL POLICY IGNORES TUGBOAT'S RULE", only whoever runs your organisation's PCs can allow Tugboat.</p>
+
+    <h2 id="smartscreen">Windows SmartScreen warning</h2>
+    <p>The Windows installer is not code-signed yet, so Windows may show "Windows protected your PC". To go on:</p>
+    <ol>
+      <li>Click More info.</li>
+      <li>Click Run anyway.</li>
+    </ol>
+    <p>The installer asks for administrator rights because it installs for all users on the PC. Each release lists a <code>.sha256</code> file next to the installer if you want to check your download.</p>
+
+    <h2 id="updates">Updates</h2>
+    <p>The Windows app checks GitHub once a day for a newer version. When it finds one, it downloads it, checks its signature and shows "UPDATE READY - Tugboat X.Y.Z" with an Install button. The tray menu has "Install update X.Y.Z" too. Windows asks for administrator rights, because Tugboat is installed for all users. If you say no, nothing changes and the banner stays. If files are still being copied, Install tells you to wait until the copy is finished. When you say yes, Tugboat closes, the installer runs and Tugboat starts again.</p>
+    <p>To stop the checks, clear Check for updates in Settings. The Android app updates through Google Play. If the PC and the phone show "Update Tugboat on the PC", the PC looks for a newer version soon after (if Check for updates is on).</p>
+
+    <h2 id="five">Up to 5 PCs</h2>
+    <p>One phone can link up to 5 PCs. Phone Settings shows "Linked devices N of 5" and a Link a PC button. At 5 the button is off and a line under it says "LIMIT 5 DEVICES - unlink one first".</p>
+    <p>Every linked PC gets everything: the files now in Tugboat on your phone, and files added on any other linked PC. Deletes reach every device too. You cannot choose files per PC.</p>
+    <p>Each PC links to one phone. If you link a new phone to a PC, the old phone is logged out of that PC.</p>
+
+    <h2 id="unlink">Unlink or log out</h2>
+    <ul>
+      <li><strong>On the phone:</strong> Settings, the PC's row, Unlink, then confirm.</li>
+      <li><strong>On the PC:</strong> Settings, Phone, Log out, then confirm. Files stay on this PC.</li>
+    </ul>
+    <p>Unlinking stops sync and deletes nothing. Files already synced stay on both devices, and each device still expires them on time. If the phone unlinks a PC that is off, the phone tells it the next time it can reach it. A PC the phone removed shows "REMOVED BY PHONE - link again to sync".</p>
+
+    <h2 id="files">Where your files are</h2>
+    <h3>On the PC</h3>
+    <ul>
+      <li>Library: <code>%USERPROFILE%\Local Tugboat</code> by default. Inbox files sit in this folder. Other folders are sub-folders. You can choose another folder in Settings.</li>
+      <li>The library is not under Pictures on purpose, so OneDrive folder backup does not upload it. The PC warns you if you move it into a cloud folder.</li>
+      <li>Keep the library on an NTFS drive. On a USB stick or SD card (FAT or exFAT) received files wait and the PC shows "MOVE THE TUGBOAT FOLDER".</li>
+      <li>Settings and the Bin: <code>%LOCALAPPDATA%\Local Tugboat</code>.</li>
+      <li>Files received from your phone carry the normal Windows "downloaded from another computer" mark, so Windows treats them like any download.</li>
+    </ul>
+    <h3>On the phone</h3>
+    <ul>
+      <li>Photos and files are held inside the Tugboat app. Open the gallery in the app to see them.</li>
+      <li>To keep a normal copy of a photo or video in your phone gallery, open it in the app and tap Save. It goes to Pictures/Tugboat or Movies/Tugboat and never expires.</li>
+    </ul>
+    <h3>How long files stay</h3>
+    <div class="table-scroll">
+    <table>
+      <thead><tr><th scope="col">Folder</th><th scope="col">Default</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Inbox</th><td>Leaves after 24 hours</td></tr>
+        <tr><th scope="row">Keep</th><td>Never expires</td></tr>
+        <tr><th scope="row">Unsorted</th><td>Never expires</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>An item you mark Keep never expires. Moving an item to another folder restarts its clock. A folder you make in Explorer on the PC starts as Keep.</p>
+
+    <h2 id="bin">Bin and Delete forever</h2>
+    <p>Deleting an item, or letting it expire, moves it to the Bin on that device. The other device moves its copy to its Bin too. The Bin holds items for 7 days by default. You can change that in Settings (the phone offers 1, 3, 7, 14 or 30 days; the PC takes 1 to 365). After that the file is deleted from that device.</p>
+    <p>Restore in the Bin puts an item back in its folder with a fresh full time.</p>
+    <p>Delete forever removes the file at once on this device, and on each other linked device the next time it syncs. It can never be restored. A small record of the item (type, size, dates and a checksum) stays in the app's database so it cannot come back. On the phone, uninstalling the app removes that record. On the PC it stays until you delete <code>%LOCALAPPDATA%\Local Tugboat</code>. Empty Bin does the same for everything in the Bin. Both ask you to confirm first. A copy you made with Save stays in the phone gallery: delete it there.</p>
+
+    <h2 id="log">Export the log</h2>
+    <p>If something does not work and you report it, a log helps.</p>
+    <ul>
+      <li><strong>Phone:</strong> Settings, More, Export log. Tugboat makes one text file and opens the Android share sheet. You choose where it goes. Tugboat sends it nowhere. It holds events and error texts, plus the app version, Android version and phone model. Some lines can include a file or folder name.</li>
+      <li><strong>PC:</strong> there is no export button. The log is the file <code>%LOCALAPPDATA%\Local Tugboat\logs\tugboat.log</code>.</li>
+    </ul>
+    <p>Report problems at <a href="https://github.com/Page011/LocalTugboat/issues">github.com/Page011/LocalTugboat/issues</a>. That page is public: read the log first, and do not post anything private.</p>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <ul>
+      <li><a href="index.html">Home</a></li>
+      <li><a href="privacy.html">Privacy</a></li>
+      <li><a href="https://github.com/Page011/LocalTugboat">Source on GitHub</a></li>
+      <li><a href="https://github.com/Page011/LocalTugboat/issues">Report a problem</a></li>
+    </ul>
+    <p>Open source, Apache-2.0 licence.</p>
+  </div>
+</footer>
+</body>
+</html>

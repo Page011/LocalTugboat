@@ -106,7 +106,7 @@ throw; every other method carries `@Throws(SnapException::class)` in the generat
 | `emptyBin(shown, token)` | `purgeItem` for every item the Bin lists. `shown` and `token` are what the confirmation named (`binCount`): when the Bin lists other items now, even the same number of them, nothing is deleted and `Invalid` says so. Returns how many. |
 | `binCount` | How many items `emptyBin` would delete, with the token that names exactly those items (for its confirmation). |
 | `restoreItem` | From the Bin with a fresh full retention. A file already purged here is fetched from the PC (`local == PENDING` until it arrives). |
-| `routeCapture(fix)` | Camera routing, see `CaptureRoute`. The core uses the fix only if `ageMs` < 2 min and `accuracyM` <= 100; smallest radius wins. |
+| `routeCapture(fix)` | Camera routing, see `CaptureRoute`. The core uses the fix only if `ageMs` < 2 min and `accuracyM` <= 100; smallest radius wins. The app does not call it: it has no location permission. |
 | `activity(before, limit)` | Newest first. `before` = last `id` of the previous page. |
 | `settings` / `saveSettings` | Values are validated by core (`Invalid` for nonsense, the old value stays). |
 
@@ -177,7 +177,7 @@ data class NewFile(
     var name: kotlin.String,           // display name. Any type: a photo/video extension must match its bytes, every other name (or none) is a plain File. Shortcut and folder-setting names are refused
     var folderId: kotlin.String?,      // null = Inbox
     var capturedAtMs: kotlin.Long,
-    var geo: GeoFix?,
+    var geo: GeoFix?,                  // the app passes null
     var thumbPath: kotlin.String?,     // JPEG, longest side 512 px, made by the app. Photos and videos only: the core ignores it for a File
     var imported: kotlin.Boolean       // false = camera shot, true = Share > Tugboat
 )
@@ -245,7 +245,7 @@ sealed class ItemStateInfo {
 
 sealed class CaptureRoute {
     data class Place(val placeId: kotlin.String, val folderId: kotlin.String) : CaptureRoute()
-    object Unsorted : CaptureRoute()   // places exist, no usable fix: "No location", folder Unsorted
+    object Unsorted : CaptureRoute()   // places exist, no usable fix: folder Unsorted
     object Default : CaptureRoute()    // no place applies: the folder on the viewfinder chip (Inbox)
 }
 ```

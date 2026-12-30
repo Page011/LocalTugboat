@@ -12,10 +12,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import uniffi.tugboat_ffi.FolderKind
-import uniffi.tugboat_ffi.GeoFix
-import uniffi.tugboat_ffi.LocationFix
 import uniffi.tugboat_ffi.NewFile
-import uniffi.tugboat_ffi.CaptureRoute
 
 /** JPEG thumbnail, longest side 512 px, made by this device (the core stores and syncs it). */
 object Thumbs {
@@ -88,21 +85,16 @@ object Thumbs {
 }
 
 /**
- * What a camera shot needs to be added later exactly as meant: the folder it was aimed at, the moment it was
- * taken and the place. Kept in shots/meta/<shot name>.properties next to the shot until the core takes it, so
- * [Capture.recover] does not drop a shot meant for Keep or a place folder into Inbox with the file's time.
+ * What a camera shot needs to be added later exactly as meant: the folder it was aimed at and the moment it was
+ * taken. Kept in shots/meta/<shot name>.properties next to the shot until the core takes it, so
+ * [Capture.recover] does not drop a shot meant for Keep into Inbox with the file's time.
  * Subfolder on purpose: [Capture.recover] only looks at plain files in shots/.
  */
-class ShotMeta(val folderId: String?, val atMs: Long, val geo: GeoFix?) {
+class ShotMeta(val folderId: String?, val atMs: Long) {
     fun encode(): String {
         val p = java.util.Properties()
         folderId?.let { p.setProperty("folderId", it) }
         p.setProperty("atMs", atMs.toString())
-        geo?.let {
-            p.setProperty("lat", it.lat.toString())
-            p.setProperty("lon", it.lon.toString())
-            p.setProperty("accuracyM", it.accuracyM.toString())
-        }
         return java.io.StringWriter().also { p.store(it, null) }.toString()
     }
 
@@ -113,11 +105,7 @@ class ShotMeta(val folderId: String?, val atMs: Long, val geo: GeoFix?) {
             return try {
                 val p = java.util.Properties().apply { load(java.io.StringReader(text)) }
                 val at = p.getProperty("atMs")?.toLongOrNull() ?: return null
-                val lat = p.getProperty("lat")?.toDoubleOrNull()
-                val lon = p.getProperty("lon")?.toDoubleOrNull()
-                val acc = p.getProperty("accuracyM")?.toDoubleOrNull()
-                val geo = if (lat != null && lon != null && acc != null && lat.isFinite() && lon.isFinite() && acc.isFinite()) GeoFix(lat, lon, acc) else null
-                ShotMeta(p.getProperty("folderId"), at, geo)
+                ShotMeta(p.getProperty("folderId"), at)
             } catch (e: Exception) {
                 null
             }
@@ -149,42 +137,22 @@ class ShotMeta(val folderId: String?, val atMs: Long, val geo: GeoFix?) {
 }
 
 /** Where the next shot goes, for the viewfinder chip and for the shutter. */
-data class Target(val folderId: String, val folderName: String, val noLocation: Boolean)
+data class Target(val folderId: String, val folderName: String)
 
 object Capture {
     /**
-     * Folder for the next shot or import. Order: the folder picked on the chip, else the place rule
-     * (smallest radius wins, done by the core), else Unsorted when places exist but there is no usable
-     * fix, else Inbox. Blocking (SQLite). Throws when the core cannot open or has no Inbox.
-     * [pick] is the chip's pick the answer is for (default: the live one); pass null to ignore the pick.
+     * Folder for the next shot or a Share > Tugboat import: the folder picked on the chip, else Inbox.
+     * Blocking (SQLite). Throws when the core cannot open or has no Inbox.
+     * [pick] is the chip's pick the answer is for (default: the live one).
      */
-    fun target(c: Context, fix: LocationFix?, pick: String? = c.core.nextShotFolder.value): Target {
-        val p = c.core.phone()
-        val folders = p.folders()
-        pick?.let { id ->
-            folders.firstOrNull { it.id == id }?.let { return Target(it.id, it.name, false) }
-        }
-        fun byKind(k: FolderKind) = folders.firstOrNull { it.kind == k } ?: throw IOException("Folder $k is missing")
-        return when (val r = p.routeCapture(fix)) {
-            is CaptureRoute.Place -> folders.firstOrNull { it.id == r.folderId }?.let { Target(it.id, it.name, false) }
-                ?: throw IOException("Place folder is missing")
-            CaptureRoute.Unsorted -> byKind(FolderKind.UNSORTED).let { Target(it.id, it.name, true) }
-            CaptureRoute.Default -> byKind(FolderKind.INBOX).let { Target(it.id, it.name, false) }
-        }
-    }
-
-    /**
-     * Folder for a Share > Tugboat import: the folder picked on the chip, else Inbox. Place rules never
-     * apply: other apps' files carry no reliable location, so they must not land in a place folder by guesswork.
-     */
-    fun importTarget(c: Context): Target {
+    fun target(c: Context, pick: String? = c.core.nextShotFolder.value): Target {
         val folders = c.core.phone().folders()
-        val picked = c.core.nextShotFolder.value?.let { id -> folders.firstOrNull { it.id == id } }
+        val picked = pick?.let { id -> folders.firstOrNull { it.id == id } }
         val f = picked ?: folders.firstOrNull { it.kind == FolderKind.INBOX } ?: throw IOException("Inbox is missing")
-        return Target(f.id, f.name, false)
+        return Target(f.id, f.name)
     }
 
-    /** The camera calls this after a shot is taken so the chip returns to the rule-based folder. */
+    /** The camera calls this after a shot is taken so the chip returns to Inbox. */
     fun shotTaken(c: Context) {
         c.core.nextShotFolder.value = null
     }
@@ -196,12 +164,13 @@ object Capture {
      * Hand a finished camera file or an import to the core. Returns the new item id. Blocking; throws
      * SnapException / IOException. [src] is deleted only when the core took it: after a failure the file
      * stays, so a photo is never lost to a transient error (the screen says so, [recover] retries).
+     * [folderId] null = Inbox.
      */
-    fun add(c: Context, src: File, name: String, folderId: String?, capturedAtMs: Long, geo: GeoFix?, imported: Boolean, video: Boolean, thumbnail: Boolean = true): String {
+    fun add(c: Context, src: File, name: String, folderId: String?, capturedAtMs: Long, imported: Boolean, video: Boolean, thumbnail: Boolean = true): String {
         // One hand-off per file: [recover] must not take a file a slow hand-off is still working on.
         if (!inFlight.add(src.path)) throw IOException("${src.name} is already being added")
         try {
-            return addNow(c, src, name, folderId, capturedAtMs, geo, imported, video, thumbnail)
+            return addNow(c, src, name, folderId, capturedAtMs, imported, video, thumbnail)
         } finally {
             inFlight.remove(src.path)
         }
@@ -209,7 +178,7 @@ object Capture {
 
     private val inFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    private fun addNow(c: Context, src: File, name: String, folderId: String?, capturedAtMs: Long, geo: GeoFix?, imported: Boolean, video: Boolean, thumbnail: Boolean): String {
+    private fun addNow(c: Context, src: File, name: String, folderId: String?, capturedAtMs: Long, imported: Boolean, video: Boolean, thumbnail: Boolean): String {
         // Only photos and videos get a thumbnail: any other file is a tile with an icon.
         val thumbDir = File(c.cacheDir, "thumbs").apply { mkdirs() }
         val thumb = if (thumbnail) Thumbs.make(c, src, video, File(thumbDir, "${UUID.randomUUID()}.jpg")) else null
@@ -220,7 +189,7 @@ object Capture {
                     name = name,
                     folderId = folderId,
                     capturedAtMs = capturedAtMs,
-                    geo = geo,
+                    geo = null,
                     thumbPath = thumb?.path,
                     imported = imported,
                 )
@@ -288,14 +257,10 @@ object Capture {
                     ShotMeta.delete(c, f)
                     continue
                 }
-                // What the shot was meant for, written at the shutter. No folder (or one that is gone since): the place rule
-                // on the stored fix, else Unsorted / Inbox, the same answer the shutter would have given.
+                // What the shot was meant for, written at the shutter. No folder (or one that is gone since): Inbox.
                 val meta = ShotMeta.read(c, f)
                 val folder = meta?.folderId?.takeIf { it in knownFolders }
-                    ?: runCatching {
-                        target(c, meta?.geo?.let { LocationFix(it.lat, it.lon, it.accuracyM, 0L) }, null).folderId
-                    }.getOrNull()
-                add(c, f, f.name, folder, meta?.atMs ?: f.lastModified(), meta?.geo, imported = false, video = video)
+                add(c, f, f.name, folder, meta?.atMs ?: f.lastModified(), imported = false, video = video)
                 taken++
             } catch (e: Exception) {
                 c.core.reportError("recover ${f.name}: ${e.message}")
@@ -359,7 +324,7 @@ object ShareImporter {
 
     /** Blocking. One bad file never stops the others; each refusal is named in the result. [intentType] = the share intent's MIME type. */
     fun run(c: Context, uris: List<Uri>, intentType: String? = null): ShareResult {
-        val target = Capture.importTarget(c)
+        val target = Capture.target(c)
         val importDir = File(c.cacheDir, "import").apply { mkdirs() }
         var added = 0
         val refused = mutableListOf<String>()
@@ -421,7 +386,7 @@ object ShareImporter {
         val name = ShareNames.finalName(label, media, if (media == null) FileRules.extFromMime(mime, PlatformMime.extOf) else null, fallback)
         try {
             if (ShareNames.refused(name)) throw Refusal(ShareNames.REFUSED_SHORT)
-            Capture.add(c, tmp, name, folderId, System.currentTimeMillis(), null, imported = true, video = media?.video == true, thumbnail = media != null)
+            Capture.add(c, tmp, name, folderId, System.currentTimeMillis(), imported = true, video = media?.video == true, thumbnail = media != null)
         } catch (e: Exception) {
             tmp.delete() // the sender still has the original; our temp copy is only clutter
             throw e
