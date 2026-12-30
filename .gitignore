@@ -4,3 +4,5 @@ dist
 /spike/
 /PLAN.md
 /notes/
+/keys/
+*.jks
