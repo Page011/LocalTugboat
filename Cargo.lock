@@ -6653,7 +6653,7 @@ dependencies = [
 
 [[package]]
 name = "tugboat-core"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "fs4",
@@ -6674,7 +6674,7 @@ dependencies = [
 
 [[package]]
 name = "tugboat-desktop"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "fs4",
@@ -6708,7 +6708,7 @@ dependencies = [
 
 [[package]]
 name = "tugboat-ffi"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
@@ -6725,7 +6725,7 @@ dependencies = [
 
 [[package]]
 name = "tugboat-net"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "fs4",
