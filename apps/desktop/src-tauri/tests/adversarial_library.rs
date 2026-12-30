@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tugboat_core::{facade::device_id_from_secret, ActivityAction, Core, CoreConfig, ItemQuery, ItemView, Role, Settings, SystemClock};
+use tugboat_core::{facade::device_id_from_secret, ActivityAction, Core, CoreConfig, ItemQuery, ItemView, Role, SystemClock};
 use tugboat_desktop_lib::library::{config::LibraryConfig, placement::PcLibrary, Library, LibraryHealth, LibraryOptions};
 
 fn jpeg(seed: u8, len: usize) -> Vec<u8> {
@@ -31,7 +31,7 @@ struct Rig {
 impl Rig {
     /// Real defaults (20 files / 10 percent), data and Bin laid out like the real app
     /// (Bin under the data folder, as paths.rs does).
-    fn strict() -> Rig {
+    fn new() -> Rig {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let root = tmp.path().join("lib");
@@ -41,13 +41,6 @@ impl Rig {
         let (core, _rx) = Core::open(cfg, Arc::new(SystemClock), place.clone()).unwrap();
         let lib = Library::open(core.clone(), place, data.clone(), LibraryConfig::default(), &root, LibraryOptions::default(), Box::new(|_| {})).unwrap();
         Rig { tmp, core, lib, root, data, now: Instant::now() }
-    }
-
-    /// Percent rule off, so single deletes in a small library are ordinary deletes.
-    fn loose() -> Rig {
-        let r = Rig::strict();
-        r.core.save_settings(&Settings { missing_pause_pct: 100, ..Default::default() }).unwrap();
-        r
     }
 
     fn scan(&mut self, secs: u64) -> tugboat_desktop_lib::library::PassReport {
@@ -100,7 +93,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// forever at paths that do not exist).
 #[test]
 fn locate_after_the_library_was_copied_to_a_new_place_does_not_duplicate_every_item() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.write("a.jpg", 1);
     r.write("b.jpg", 2);
     r.write("Work/c.jpg", 3);
@@ -130,7 +123,7 @@ fn locate_after_the_library_was_copied_to_a_new_place_does_not_duplicate_every_i
 /// (a failing drive, a sync tool), and the click bins all of it without asking again.
 #[test]
 fn move_to_bin_bins_only_the_count_the_user_confirmed() {
-    let mut r = Rig::strict();
+    let mut r = Rig::new();
     for i in 0..30u8 {
         r.write(&format!("p{i:02}.jpg"), i);
     }
@@ -154,7 +147,7 @@ fn move_to_bin_bins_only_the_count_the_user_confirmed() {
 /// through. The path comes from the webview (library_choose).
 #[test]
 fn choose_refuses_the_data_folder_even_when_spelled_with_dot_dot() {
-    let r = Rig::loose();
+    let r = Rig::new();
     // Not through the library folder itself (that trips the overlap rule by accident).
     let sneaky = r.tmp.path().join("elsewhere").join("..").join("data").join("Bin");
     assert!(!sneaky.exists() || std::fs::read_dir(&sneaky).unwrap().next().is_none(), "precondition: Bin missing or empty");
@@ -165,7 +158,7 @@ fn choose_refuses_the_data_folder_even_when_spelled_with_dot_dot() {
 /// Same string-compare gap for the overlap rule: a new library nested inside the current one.
 #[test]
 fn choose_refuses_a_folder_inside_the_current_library_even_when_spelled_with_dot_dot() {
-    let r = Rig::loose();
+    let r = Rig::new();
     let nested = r.tmp.path().join("elsewhere").join("..").join("lib").join("Nested");
     let res = r.lib.choose(&nested, false);
     assert!(res.is_err(), "a library nested in the current one was accepted: {:?}", r.lib.root());
@@ -177,7 +170,7 @@ fn choose_refuses_a_folder_inside_the_current_library_even_when_spelled_with_dot
 /// succeed: the app stays paused forever.
 #[test]
 fn a_new_library_can_be_chosen_after_the_old_drive_is_gone_for_good() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.write("a.jpg", 1);
     r.settle();
     std::fs::remove_dir_all(&r.root).unwrap(); // the USB stick died
@@ -191,7 +184,7 @@ fn a_new_library_can_be_chosen_after_the_old_drive_is_gone_for_good() {
 /// A rename in Explorer is a rename. A case-only rename in Explorer (IMG_1.jpg -> img_1.jpg) is a rename.
 #[test]
 fn a_case_only_rename_in_explorer_renames_the_item() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.write("IMG_1.jpg", 1);
     r.settle();
     std::fs::rename(r.root.join("IMG_1.jpg"), r.root.join("img_1.jpg")).unwrap();
@@ -205,7 +198,7 @@ fn a_case_only_rename_in_explorer_renames_the_item() {
 /// can be restored; the Bin screen otherwise says "Bin is empty." while an item was deleted.
 #[test]
 fn a_file_deleted_in_explorer_is_listed_in_the_bin() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.write("gone.jpg", 1);
     r.write("stays.jpg", 2);
     r.settle();
@@ -222,7 +215,7 @@ fn a_file_deleted_in_explorer_is_listed_in_the_bin() {
 /// become a delete.
 #[test]
 fn renaming_a_subfolder_to_a_dot_name_does_not_delete_its_items() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.write("Work/a.jpg", 1);
     r.write("c.jpg", 3);
     r.settle();
@@ -240,7 +233,7 @@ fn renaming_a_subfolder_to_a_dot_name_does_not_delete_its_items() {
 #[test]
 fn the_old_files_not_deleted_warning_survives_the_next_scan() {
     use std::os::windows::fs::OpenOptionsExt;
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     let p = r.write("a.jpg", 1);
     r.settle();
     // Another program holds the old file without delete sharing (an image viewer).
@@ -257,6 +250,6 @@ fn the_old_files_not_deleted_warning_survives_the_next_scan() {
 /// Sanity: the rig itself behaves like the real defaults (guards the other tests' setup).
 #[test]
 fn rig_sanity_the_data_dir_is_refused_when_spelled_plainly() {
-    let r = Rig::loose();
+    let r = Rig::new();
     assert!(r.lib.choose(&r.data.join("Bin"), false).is_err());
 }
