@@ -10,13 +10,10 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.net.toUri
 
-enum class LocationAccess { NONE, APPROXIMATE, PRECISE }
-
 /** One snapshot of every permission state the screens show a message for. */
 data class PermState(
     val camera: Boolean,
     val microphone: Boolean,
-    val location: LocationAccess,
     /** False when the permission is denied OR the user switched the app's notifications off. */
     val notifications: Boolean,
     /** True below API 37, where the permission does not exist. */
@@ -38,12 +35,6 @@ object Perms {
 
     fun cameraAllowed(c: Context) = granted(c, Manifest.permission.CAMERA)
 
-    fun location(c: Context) = when {
-        granted(c, Manifest.permission.ACCESS_FINE_LOCATION) -> LocationAccess.PRECISE
-        granted(c, Manifest.permission.ACCESS_COARSE_LOCATION) -> LocationAccess.APPROXIMATE
-        else -> LocationAccess.NONE
-    }
-
     fun batteryExempt(c: Context): Boolean =
         c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)
 
@@ -54,7 +45,6 @@ object Perms {
     fun snapshot(c: Context) = PermState(
         camera = cameraAllowed(c),
         microphone = granted(c, Manifest.permission.RECORD_AUDIO),
-        location = location(c),
         notifications = notificationsAllowed(c),
         localNetwork = localNetworkAllowed(c),
         batteryExempt = batteryExempt(c),

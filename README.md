@@ -36,16 +36,16 @@ Phone and PC talk only to each other over your local network. There is no cloud,
 
 ### Make a release
 
-Before the first release, and whenever the secrets are missing: set up the update key (next section). On a tag, the workflow fails at its first step if the two secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are empty or if the public key in `tauri.conf.json` is still the placeholder. It also fails, before the draft is made, if the signature does not verify against that public key (the secret key is from a different key pair).
+Before the first release, and whenever the secrets are missing: set up the update key (next section). When a tag is pushed, the workflow fails before the build if either of the two secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is empty or if the public key in `tauri.conf.json` is still the placeholder. It also fails, before the draft is made, if the signature does not verify against that public key (the secret key is from a different key pair).
 
 1. Set the same version in `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/package.json` and `[workspace.package]` in the root `Cargo.toml` (the desktop crate inherits it). Run `cargo check -p tugboat-desktop` so `Cargo.lock` updates, and commit all four files.
-2. Commit to `main` and push `main` first. Then tag `vX.Y.Z` on that commit and push the tag (a tag pushed before its commit is on `main` on GitHub fails the run after the full build; push `main`, then re-run the workflow).
-3. GitHub Actions (`.github/workflows/release.yml`) runs the checks, builds the installer, signs it in a separate step that is the only one holding the key, and creates a draft release with the installer, its `.sha256` file and `latest.json` (the file the app's update check reads; leave it attached). The run fails if the tag and the three versions differ, if the tag is not on `main`, if the tag was moved during the run, or if `Cargo.lock` is out of date.
+2. Commit to `main` and push `main` first. Then tag `vX.Y.Z` on that commit and push the tag (a tag pushed before its commit is on `main` on GitHub fails the run after the full build; push `main`, then use "Re-run failed jobs").
+3. GitHub Actions (`.github/workflows/release.yml`) runs the checks, builds the installer, signs it in a separate job that builds nothing (the build job never gets the key), and creates a draft release with the installer, its `.sha256` file and `latest.json` (the file the app's update check reads; leave it attached). The run fails if the tag and the three versions differ, if the tag is not on `main`, if the tag was moved during the run, or if `Cargo.lock` is out of date.
 4. Check the draft release and its installer, then publish it. Installed PCs find the new version once the release is published (a draft is invisible to them) and check at most once a day. A tag with a suffix (`v0.4.0-rc.1`) is made as a pre-release: installed PCs never receive it unless you untick the pre-release box.
 
 The Android version (`versionName` and `versionCode` in `apps/android/app/build.gradle.kts`) is set separately; the workflow does not check it.
 
-To test the build on GitHub without a tag, run the workflow manually (Actions, Release, Run workflow); the installer is kept as a workflow artifact. Only tag runs get the signing secrets, so that installer is unsigned and there is no `latest.json`.
+To test the build on GitHub without a tag, run the workflow manually (Actions, Release, Run workflow); the installer is kept as a workflow artifact. Only a pushed tag gets the signing secrets, so that installer is unsigned and there is no `latest.json`, even if you start the run on a tag.
 
 ### Update key
 
