@@ -1,8 +1,16 @@
 name: Release
 
-# Tag vX.Y.Z -> checks, build, DRAFT GitHub Release with the Windows installer attached.
+# Tag vX.Y.Z -> checks, build, DRAFT GitHub Release with the Windows installer, its .sha256 and latest.json
+# (the file the app's update check reads) attached.
 # Pull request touching this file and manual runs -> same checks and build, installer kept as a
 # workflow artifact only (no release).
+#
+# When a tag is pushed, the installer is signed for the app's update check with the key in the repository secrets
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD; the matching public key is
+# plugins.updater.pubkey in tauri.conf.json. The build job runs code from every npm package and crate, so it never
+# gets the key: the sign job does the signing on a fresh machine and builds nothing. Pull request and manual runs
+# (also a manual run on a tag) build an unsigned installer and write no latest.json, so no workflow artifact outside
+# a pushed tag can ever pass the app's update check.
 on:
   push:
     tags: ["v*"]
@@ -26,7 +34,32 @@ env:
   BUN_VERSION: "1.3.14"
 
 jobs:
+  # Without the key the installer cannot be signed. Fail now, not after the build. Runs nothing but this check.
+  preflight:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Signing secrets are set
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::SECRET TAURI_SIGNING_PRIVATE_KEY IS EMPTY - add the update signing key under Settings, Secrets and variables, Actions (see 'Make a release' in README.md)"
+            exit 1
+          fi
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+            echo "::error::SECRET TAURI_SIGNING_PRIVATE_KEY_PASSWORD IS EMPTY - add the password of the update signing key under Settings, Secrets and variables, Actions"
+            exit 1
+          fi
+
+  # Runs third-party code (npm packages, build scripts, tests): never use a secret in this job.
   build:
+    needs: preflight
+    # Also runs when preflight was skipped (pull request and manual runs), but not when it failed.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: windows-latest
     # Tag builds are always cold (no cache from a tag ref), so allow for a long first build.
     timeout-minutes: 120
@@ -37,6 +70,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # An app whose public key is still the placeholder never checks for updates (and could never be updated later).
+      # Fail now, not after the build.
+      - name: Update public key is set
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -eu
+          pubkey=$(jq -r '.plugins.updater.pubkey // empty' apps/desktop/src-tauri/tauri.conf.json | tr -d '\r')
+          if [ -z "$pubkey" ] || [ "$pubkey" = "UPDATER_PUBKEY_MISSING" ]; then
+            echo "::error::UPDATE PUBLIC KEY MISSING - plugins.updater.pubkey in apps/desktop/src-tauri/tauri.conf.json is still '${pubkey:-empty}'. Put the contents of the .pub file made by 'bun run tauri signer generate' there (see 'Make a release' in README.md)"
+            exit 1
+          fi
+          if ! printf '%s' "$pubkey" | base64 -d 2>/dev/null | head -n 1 | grep -q '^untrusted comment: minisign public key'; then
+            echo "::error::UPDATE PUBLIC KEY NOT VALID - plugins.updater.pubkey must be the contents of the .pub file made by 'bun run tauri signer generate'"
+            exit 1
+          fi
 
       - name: Install Rust
         run: |
@@ -100,6 +149,9 @@ jobs:
         working-directory: apps/desktop
         run: bun run test
 
+      - name: Release script tests
+        run: bun test ./.github/scripts
+
       - name: Clippy and desktop Rust tests
         working-directory: apps/desktop
         run: bun run check:rust
@@ -108,12 +160,13 @@ jobs:
       - name: Rust workspace tests
         run: cargo test --workspace --exclude tugboat-desktop
 
+      # There is no signing key here, so createUpdaterArtifacts (tauri.conf.json) is switched off for this build; the
+      # installer is signed in the sign job.
       - name: Build installer
         working-directory: apps/desktop
-        run: bun run tauri build
+        run: bun run tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Locate installer
-        id: installer
         run: |
           set -eu
           shopt -s nullglob
@@ -142,10 +195,98 @@ jobs:
           retention-days: 14
           overwrite: true
 
+  # Pushed tags only. The job that uses the signing key: a fresh machine that restores no cache and runs no build, no
+  # tests and no install scripts. The installer from the build job is signed, never started.
+  sign:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Checks the commit, not the tag: a tag can be moved during the run.
+      - name: Tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          BUILT_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          st=$(gh api "repos/$GH_REPO/compare/main...$BUILT_SHA" --jq .status)
+          case "$st" in
+            identical|behind) ;;
+            *) echo "::error::TAG $TAG IS NOT ON main (compare status: $st)"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # no-cache: the build job could have put another bun.exe in the cache.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
+
+      # For the tauri CLI, which is a prebuilt binary and works without install scripts.
+      - name: Install frontend packages
+        working-directory: apps/desktop
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: out
+
+      # Writes the signature next to the installer and leaves the installer as it is, so its .sha256 stays right.
+      # --app-version puts the version in the signed comment (the app refuses a manifest that announces another).
+      # Started by its path: `bun run` looks in node_modules/.bin first, where any package can put a `node` of its own.
+      - name: Sign installer
+        working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          ver=$(jq -r .version src-tauri/tauri.conf.json | tr -d '\r')
+          exe="../../out/LocalTugboat_${ver}_x64-setup.exe"
+          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$ver" "$exe"
+          if [ ! -s "$exe.sig" ]; then
+            echo "::error::No update signature next to the installer: '$exe.sig' is missing or empty"
+            exit 1
+          fi
+
+      # The file the app's update check downloads: version, release link, and the signature of the installer
+      # that is attached to this release. The script verifies the signature against plugins.updater.pubkey and the
+      # installer's bytes, so a key pair that does not match fails the release here, not on every installed PC.
+      - name: Write latest.json
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          ver=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json | tr -d '\r')
+          pubkey=$(jq -r .plugins.updater.pubkey apps/desktop/src-tauri/tauri.conf.json | tr -d '\r')
+          exe="LocalTugboat_${ver}_x64-setup.exe"
+          bun .github/scripts/latest-json.ts --version "$ver" --installer "$exe" --installer-file "out/$exe" --sig "out/$exe.sig" --pubkey "$pubkey" --repo "$REPO" --out out/latest.json
+          cat out/latest.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: latest-json
+          path: out/latest.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
   release:
     # Tags only. Never on pull requests or manual runs.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: sign
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -159,6 +300,11 @@ jobs:
           name: windows-installer
           path: installer
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: latest-json
+          path: installer
+
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,16 +316,19 @@ jobs:
           shopt -s nullglob
           files=(installer/*-setup.exe)
           sums=(installer/*.sha256)
-          if [ "${#files[@]}" -ne 1 ] || [ "${#sums[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one installer and one .sha256, found ${#files[@]} and ${#sums[@]}"
+          manifests=(installer/*.json)
+          if [ "${#files[@]}" -ne 1 ] || [ "${#sums[@]}" -ne 1 ] || [ "${#manifests[@]}" -ne 1 ] || [ "${manifests[0]##*/}" != "latest.json" ]; then
+            echo "::error::Expected exactly one installer, one .sha256 and one latest.json, found ${#files[@]}, ${#sums[@]} and ${#manifests[@]}"
             exit 1
           fi
-          st=$(gh api "repos/$GH_REPO/compare/main...$TAG" --jq .status)
-          case "$st" in
-            identical|behind) ;;
-            *) echo "::error::TAG $TAG IS NOT ON main (compare status: $st)"; exit 1 ;;
-          esac
-          # The tag must still point at the commit this run built (an annotated tag resolves to its commit).
+          # latest.json must announce the version of the tag it is attached to.
+          announced=$(jq -r .version "${manifests[0]}" | tr -d '\r')
+          if [ "$announced" != "${TAG#v}" ]; then
+            echo "::error::latest.json announces '$announced' but the tag is $TAG"
+            exit 1
+          fi
+          # The tag must still point at the commit this run built and the sign job found on main (an annotated tag
+          # resolves to its commit).
           tag_sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
           if [ "$tag_sha" != "$BUILT_SHA" ]; then
             echo "::error::TAG $TAG MOVED - it points at $tag_sha, this run built $BUILT_SHA"
@@ -196,6 +345,14 @@ jobs:
 
           SHA-256: see the .sha256 file.
 
+          latest.json is what the app's update check reads: leave it attached.
+
           Android: Google Play (link added when published).
           EOF
-          gh release create "$TAG" "${files[0]}" "${sums[0]}" --draft --verify-tag --title "$TAG" --notes-file notes.md
+          # A tag with a suffix (v0.4.0-rc.1) is a pre-release: GitHub's "latest release" never returns one, so
+          # installed PCs are not offered it unless the pre-release box is unticked on purpose.
+          pre=()
+          case "$TAG" in
+            *-*) pre=(--prerelease) ;;
+          esac
+          gh release create "$TAG" "${files[0]}" "${sums[0]}" "${manifests[0]}" --draft --verify-tag ${pre[@]+"${pre[@]}"} --title "$TAG" --notes-file notes.md

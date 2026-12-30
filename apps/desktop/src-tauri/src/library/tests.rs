@@ -1877,10 +1877,12 @@ fn a_rename_made_on_the_other_device_renames_the_file_and_a_clash_suffix_is_not_
 // The folder is there but cannot be listed: one try per event or rescan, never one right after the other.
 #[test]
 fn a_library_folder_that_cannot_be_read_is_not_scanned_in_a_loop() {
+    use std::os::windows::fs::OpenOptionsExt;
     let r = Rig::new();
-    let everyone = "*S-1-1-0";
-    let acl = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&r.root).args(args).output().unwrap().status.success());
-    acl(&["/deny", &format!("{everyone}:(RD)")]);
+    // Opened for listing (1) as a folder (FILE_FLAG_BACKUP_SEMANTICS) and shared with nobody. An access rule
+    // would not do: an administrator's process may read past it.
+    let held = std::fs::OpenOptions::new().access_mode(1).share_mode(0).custom_flags(0x0200_0000).open(&r.root).unwrap();
+    assert!(std::fs::read_dir(&r.root).is_err());
     let worker = r.lib.start();
     worker.request_scan(false);
     let mut scans = std::collections::HashSet::new();
@@ -1889,8 +1891,8 @@ fn a_library_folder_that_cannot_be_read_is_not_scanned_in_a_loop() {
         scans.insert(r.lib.status().last_scan_at);
     }
     drop(worker);
+    drop(held);
     let health = r.lib.status().health;
-    acl(&["/remove:d", everyone]);
     assert!(matches!(health, LibraryHealth::Missing { .. }), "{health:?}");
     assert!(scans.len() <= 4, "{} scans in a second", scans.len());
 }

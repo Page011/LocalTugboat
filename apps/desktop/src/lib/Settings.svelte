@@ -6,8 +6,10 @@
   import Dialog from "./Dialog.svelte";
   import { ago, lastSeenText, parseBinDays } from "./format";
   import { lastWins } from "./generation";
+  import { UPDATE_CHECK_HELP, UPDATE_CHECK_LABEL } from "./updates";
 
   let autostart = $state<boolean | null>(null);
+  let updateCheck = $state<boolean | null>(null);
   let binText = $state("");
   let binError = $state<string | null>(null);
   /** The user typed since the last save started: the saved value must not overwrite the text. */
@@ -19,6 +21,7 @@
 
   onMount(() => {
     api.autostart().then((v) => (autostart = v)).catch(fail);
+    api.updateCheck().then((v) => (updateCheck = v)).catch(fail);
   });
 
   // Follow the saved value (another save, or the first load), but never overwrite what is being typed.
@@ -26,9 +29,17 @@
     if (app.settings && !binDirty && binError === null) binText = String(app.settings.bin_days);
   });
 
-  async function setAutostart(on: boolean) {
+  // The box is set by hand: after a failed save the value is what it was, so Svelte leaves the box as it was clicked.
+  async function setAutostart(box: HTMLInputElement) {
+    const on = box.checked;
     await act(() => api.setAutostart(on));
-    autostart = await api.autostart().catch(() => on);
+    box.checked = autostart = await api.autostart().catch(() => on);
+  }
+
+  async function setUpdateCheck(box: HTMLInputElement) {
+    const on = box.checked;
+    await act(() => api.setUpdateCheck(on));
+    box.checked = updateCheck = await api.updateCheck().catch(() => on);
   }
 
   // One save at a time, the LAST submitted value wins: a second submit while a save runs is queued, never skipped
@@ -89,9 +100,16 @@
     <div class="card block">
       <h2>General</h2>
       <label class="field">
-        <input type="checkbox" checked={autostart ?? false} disabled={autostart === null} onchange={(e) => setAutostart(e.currentTarget.checked)} />
+        <input type="checkbox" checked={autostart ?? false} disabled={autostart === null} onchange={(e) => setAutostart(e.currentTarget)} />
         Start with Windows
       </label>
+      <div class="stack">
+        <label class="field">
+          <input type="checkbox" checked={updateCheck ?? true} disabled={updateCheck === null} aria-describedby="{uid}-update-help" onchange={(e) => setUpdateCheck(e.currentTarget)} />
+          {UPDATE_CHECK_LABEL}
+        </label>
+        <span id="{uid}-update-help" class="muted">{UPDATE_CHECK_HELP}</span>
+      </div>
       <div class="field">
         <label for="{uid}-bin">Bin days</label>
         <input
@@ -156,6 +174,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .field {
     display: flex;
