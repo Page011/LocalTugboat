@@ -13,7 +13,7 @@ The Windows app updates itself: once a day it checks GitHub for a newer version 
 ## Requirements
 
 - A Windows PC (64-bit). The installer asks for administrator rights.
-- An Android phone running Android 12 or newer.
+- A 64-bit Android phone running Android 12 or newer.
 - Both on the same Wi-Fi network, one that lets devices talk to each other.
 
 ## Link your phone
