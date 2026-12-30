@@ -588,8 +588,10 @@ impl Placement for PcLibrary {
             // The item's file in the library goes, even one taken in place a moment ago: a purge arriving
             // with the delete must not leave a file for the next rescan to import as a new item. A path
             // in neither the library nor the Bin is not ours to remove.
-            let in_library = self.root().is_some_and(|r| is_inside(&r, cur));
-            if in_library {
+            if let Some(root) = self.root().filter(|r| is_inside(r, cur)) {
+                if !root.is_dir() {
+                    return Err(not_found(&root)); // the drive is away, not the file: try again later
+                }
                 remove_if_exists(cur)?;
                 Self::touch(&self.departed, cur);
             } else if is_inside(&self.bin, cur) {

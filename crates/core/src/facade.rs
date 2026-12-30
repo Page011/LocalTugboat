@@ -824,7 +824,7 @@ impl Core {
     /// linked device. It cannot be restored anywhere.
     pub fn purge_item(&self, id: ItemId) -> Result<()> {
         let r = self.with_ctx(|c, ctx| ops::purge_items(c, ctx, &[id]));
-        self.after_purge(&[id], &r);
+        self.after_purge(&[id]);
         r.map(|_| ())
     }
 
@@ -847,7 +847,7 @@ impl Core {
             ops::purge_items(c, ctx, &ids)
         });
         if !ids.is_empty() {
-            self.after_purge(&ids, &r);
+            self.after_purge(&ids);
         }
         r
     }
@@ -875,12 +875,11 @@ impl Core {
         }
     }
 
-    /// After a purge: a placement failure after the commit stands, so the UI and the peer hear of it anyway.
-    fn after_purge(&self, ids: &[ItemId], r: &Result<u32>) {
-        if matches!(r, Ok(_) | Err(CoreError::Io { .. })) {
-            self.drain_thumbs();
-            self.wrote(ids, false, false);
-        }
+    /// After a purge, whatever its result: a failure after the commit stands, so the UI and the peer must hear
+    /// of it. After a failure before the commit they look and find nothing new.
+    fn after_purge(&self, ids: &[ItemId]) {
+        self.drain_thumbs();
+        self.wrote(ids, false, false);
     }
 
     /// Remove every partial download that nothing needs: no download task holds its hash and no item waits
@@ -895,8 +894,14 @@ impl Core {
         }
         let Ok(any) = self.inner.placement.part_path(&BlobHash([0; 32])) else { return };
         let db = lock(&self.inner.db);
-        let Some(Ok(dir)) = any.parent().map(std::fs::read_dir) else { return };
-        for path in dir.flatten().map(|e| e.path()) {
+        let entries = match any.parent().unwrap_or(&any).read_dir().and_then(|rd| rd.collect::<std::io::Result<Vec<_>>>()) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("partial downloads could not be listed, trying again later: {e}");
+                return;
+            }
+        };
+        for path in entries.iter().map(|e| e.path()) {
             let keep = match path.extension().and_then(|x| x.to_str()) {
                 Some("part") => {
                     let mut h = [0u8; 32];

@@ -1653,6 +1653,23 @@ mod placement {
         assert_eq!(p.relocate(&t).unwrap(), dir.join("x.jpg"));
     }
 
+    // A file that cannot be seen because its drive is away is not a deleted file: the purge must fail, so that
+    // it is tried again when the library is back.
+    #[test]
+    fn a_purge_waits_for_a_library_that_is_away() {
+        let (_t, p, root) = rig();
+        let t = inbox(1, "x.jpg");
+        let placed = p.commit(&part(&p, &t, &jpeg(1, 64)), &t).unwrap();
+        let t = FileTarget { current: Some(placed.clone()), ..t };
+        let away = root.with_file_name("away");
+        std::fs::rename(&root, &away).unwrap();
+        assert!(p.purge(&t).is_err());
+        std::fs::rename(&away, &root).unwrap();
+        p.purge(&t).unwrap();
+        assert!(!placed.exists());
+        p.purge(&t).unwrap(); // gone already is fine while the library is there
+    }
+
     // The library folder was renamed in Explorer: a restore must not make a new, empty one in its place, which
     // the app would then take for the real library.
     #[test]

@@ -1578,6 +1578,26 @@ mod tests {
         assert!(!part(2).exists() && !part(3).exists());
     }
 
+    // Deleting the file is the second step of a purge. When that step fails for any reason, the first one
+    // stands and the linked devices must still hear of it.
+    #[test]
+    fn a_purge_whose_clean_up_fails_is_still_announced() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open_core(dir.path());
+        let (id, _) = add_items(&core, 1, LocalFileState::Pending)[0];
+        core.delete_item(id).unwrap();
+        // The clean-up reads the settings, the purge itself does not.
+        core.debug_conn(|c| c.execute_batch("ALTER TABLE setting RENAME TO setting_away").unwrap());
+        let mut events = core.subscribe();
+        assert!(matches!(core.purge_item(id), Err(CoreError::Db(_))));
+        assert!(core.debug_conn(|c| store::get_item(c, id).unwrap().unwrap().0.purged.is_some()), "committed");
+        let mut told = false;
+        while let Ok(e) = events.try_recv() {
+            told |= matches!(e, Event::ItemsChanged { ids } if ids == [id]);
+        }
+        assert!(told);
+    }
+
     // The item is already marked as gone when removing its partial download fails: the next sweep tries again.
     #[test]
     fn a_part_that_could_not_be_removed_goes_later() {
