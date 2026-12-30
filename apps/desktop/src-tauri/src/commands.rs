@@ -287,30 +287,64 @@ mod tests {
         }
     }
 
+    /// Every command in `src` with its parameters as (name, type). Reads from `fn name(` to the bracket that
+    /// closes it, so `command(async)` and commas or brackets inside a type do not cut the list short.
+    // ponytail: does not understand comments inside a parameter list; use syn if that is ever needed.
+    fn command_params(src: &str) -> Vec<(&str, Vec<(String, String)>)> {
+        src.split("#[tauri::command")
+            .skip(1)
+            .map(|c| {
+                let (name, rest) = c.split_once("fn ").and_then(|(_, r)| r.split_once('(')).expect("a command is a fn");
+                let (mut depth, mut params) = (0, vec![String::new()]);
+                for ch in rest.replace("->", "").chars() {
+                    match ch {
+                        ')' if depth == 0 => break,
+                        ',' if depth == 0 => {
+                            params.push(String::new());
+                            continue;
+                        }
+                        '(' | '<' | '[' => depth += 1,
+                        ')' | '>' | ']' => depth -= 1,
+                        _ => {}
+                    }
+                    params.last_mut().unwrap().push(ch);
+                }
+                let params = params.iter().filter_map(|p| p.split_once(':')).map(|(n, t)| (n.trim().to_string(), t.trim().to_string())).collect();
+                (name, params)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn command_params_reads_nested_types_and_trailing_commas() {
+        let src = "#[tauri::command(async)]\npub fn f(\n    window: WebviewWindow,\n    a: (u8, String),\n    b: Option<Map<u8, String>>,\n) -> R<Vec<u8>> {}";
+        let got: Vec<String> = command_params(src)[0].1.iter().map(|(n, t)| format!("{n}|{t}")).collect();
+        assert_eq!(got, ["window|WebviewWindow", "a|(u8, String)", "b|Option<Map<u8, String>>"]);
+    }
+
     /// No command lets the page name a file to read, copy or open: a string, path or list argument
-    /// must be on this list, and the list is the two folder pickers (the OS dialog chooses the folder)
-    /// and the item rename (a display name, never a path). A dropped file's path comes from the
-    /// window's native drop event only (drop.rs).
+    /// must be on this list, and the list is the two folder pickers (the OS dialog chooses the folder),
+    /// the item rename (a display name, never a path) and the Empty Bin token (only compared with the one
+    /// for the items in the Bin now). A dropped file's path comes from the window's native drop event only (drop.rs).
     #[test]
     fn no_command_takes_a_path_or_a_string_except_the_listed_ones() {
-        let allowed: &[(&str, &str)] = &[("library_choose", "path"), ("library_locate", "path"), ("item_rename", "name")];
-        let src = include_str!("commands.rs");
-        let body = src.split("#[cfg(test)]").next().unwrap();
-        for c in body.split("#[tauri::command").skip(1) {
-            let name = c.split("fn ").nth(1).and_then(|r| r.split('(').next()).unwrap_or("?");
-            let params = c.split('(').nth(1).and_then(|r| r.split(") ->").next()).unwrap_or("");
-            for p in params.split(',') {
-                let Some((pname, ty)) = p.split_once(':') else { continue };
-                let (pname, ty) = (pname.trim(), ty.trim());
-                let risky = ty.contains("String") || ty.contains("Path") || ty.contains("Vec<") || ty.contains("&str");
-                if risky {
+        let allowed: &[(&str, &str)] = &[("library_choose", "path"), ("library_locate", "path"), ("item_rename", "name"), ("bin_empty", "token")];
+        let src = include_str!("commands.rs").split("#[cfg(test)]").next().unwrap();
+        let mut found = 0;
+        for (name, params) in command_params(src) {
+            // Every command takes the window, so a list without it was not read.
+            assert!(params.iter().any(|(p, ty)| p == "window" && ty == "WebviewWindow"), "{name}: parameters not read, got {params:?}");
+            for (pname, ty) in &params {
+                if ["String", "Path", "Vec<", "str"].iter().any(|t| ty.contains(t)) {
+                    found += 1;
                     assert!(
-                        allowed.contains(&(name, pname)),
+                        allowed.contains(&(name, pname.as_str())),
                         "command {name} takes `{pname}: {ty}`: text or a path from the page. Add it to the list only if it cannot be a path"
                     );
                 }
             }
         }
+        assert_eq!(found, allowed.len(), "a listed parameter was not seen: the list is out of date");
     }
 
     #[test]

@@ -455,7 +455,8 @@ pub fn insert_item(c: &Connection, r: &ItemRecord, local: LocalFileState, now: i
 }
 
 /// Overwrite all field groups (values + versions) of an existing item. Local columns untouched. The
-/// saved location is written too: it only ever changes when a purge scrubs the record.
+/// saved location is written too: it only ever changes when a purge scrubs the record. A purged record
+/// also empties the Activity rows that name the item.
 pub fn update_item(c: &Connection, r: &ItemRecord) -> Result<()> {
     let (th, ts) = match &r.content.val.thumb {
         Some(t) => (Some(t.hash.0.to_vec()), Some(to_i(t.size))),
@@ -510,6 +511,9 @@ pub fn update_item(c: &Connection, r: &ItemRecord) -> Result<()> {
     if n == 0 {
         return Err(CoreError::NotFound { what: "item", id: r.id.0.to_string() });
     }
+    if r.purged.is_some() {
+        c.execute(&format!("UPDATE activity SET detail = '' WHERE item_id = ?1 AND {}", crate::activity::HOLDS_A_NAME), [r.id.0.as_bytes().as_slice()])?;
+    }
     Ok(())
 }
 
@@ -555,15 +559,14 @@ pub fn thumb_deleted(c: &Connection, hash: BlobHash) -> Result<()> {
     Ok(())
 }
 
-/// Does an item other than `except` still want a download of `hash` (Pending or Lost, not deleted
-/// forever)? Then the partial file for that hash is kept.
-pub fn wanted_by_other(c: &Connection, hash: BlobHash, except: ItemId) -> Result<bool> {
-    let n: i64 = c.query_row(
-        "SELECT count(*) FROM (SELECT 1 FROM item WHERE blob_hash = ?1 AND id != ?2 AND purged_at IS NULL AND local_file_state IN ('pending', 'lost') LIMIT 1)",
-        rusqlite::params![&hash.0[..], except.0.as_bytes().as_slice()],
+/// Does an item still wait for a download of `hash` (Pending or Lost, not deleted forever)? Then its
+/// partial file is kept.
+pub fn download_wanted(c: &Connection, hash: BlobHash) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM item WHERE blob_hash = ?1 AND purged_at IS NULL AND local_file_state IN ('pending', 'lost'))",
+        [&hash.0[..]],
         |r| r.get(0),
-    )?;
-    Ok(n > 0)
+    )?)
 }
 
 /// Items whose content hash is `hash` and whose local state is Present or Binned

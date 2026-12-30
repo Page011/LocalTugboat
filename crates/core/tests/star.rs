@@ -698,7 +698,8 @@ async fn star_legacy_pc_without_holder_test() {
 
     let id = s.pcs[0].add("early.jpg", 30, 40_000);
     until("B marked it Lost", 20, || s.pcs[1].local(id) == Some(LocalFileState::Lost)).await;
-    assert!(s.pcs[1].error_kinds().iter().any(|k| k == "file_gone"), "{:?}", s.pcs[1].errors());
+    // Reported by the session just after the item is marked.
+    until("B reported it", 20, || s.pcs[1].error_kinds().iter().any(|k| k == "file_gone")).await;
 
     free.store(u64::MAX, Ordering::SeqCst);
     until("the phone has the file", 30, || s.phone.local(id) == Some(LocalFileState::Present)).await;

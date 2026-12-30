@@ -9,6 +9,8 @@ ALTER TABLE item ADD COLUMN purged_at INTEGER;
 ALTER TABLE item ADD COLUMN purged_lamport INTEGER CHECK (purged_lamport IS NULL OR purged_lamport >= 1);
 ALTER TABLE item ADD COLUMN purged_dev BLOB CHECK (purged_dev IS NULL OR length(purged_dev) = 32);
 CREATE INDEX item_purged ON item (purged_at) WHERE purged_at IS NOT NULL;
+-- A purge empties the item's Activity rows that hold its name, one lookup per item.
+CREATE INDEX activity_item ON activity (item_id);
 
 -- 2. thumb_trash (local): thumbnails to delete from disk once no live item uses them. A purge
 --    adds the hash; the core drains the table after every sweep. A crash between the commit and

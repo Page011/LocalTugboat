@@ -861,8 +861,9 @@ impl Core {
     }
 
     /// Keep the upgrade backups next to the database free of what a purge removed: when the number of
-    /// purged items changed since the last time (or on the first pass of a run), clear their name,
-    /// saved location and thumbnail from every `tugboat.db.bak-*`. A failure is reported, then tried again.
+    /// purged items changed since the last time (or on the first pass of a run), clear their names, file
+    /// path, saved location and thumbnail from every `tugboat.db.bak-*`. A failure is reported, then tried
+    /// again.
     fn scrub_backups(&self, conn: &Connection) {
         let n: u64 = conn.query_row("SELECT count(*) FROM item WHERE purged_at IS NOT NULL", [], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u64).unwrap_or(0);
         if self.inner.backups_scrubbed.swap(n, Ordering::SeqCst) == n {
@@ -882,9 +883,43 @@ impl Core {
         }
     }
 
+    /// Remove every partial download that nothing needs: no download task holds its hash and no item waits
+    /// for it. A whole-file copy that a crash cut short (`.adopt`, `.restore`) goes too: those are only
+    /// made under the database lock, which is held here. The folder itself is the list, so what a crash or
+    /// a failed removal left goes on a later sweep. A hash is claimed only under the database lock
+    /// (net::schedule) and stays claimed until its task has ended, so a hash that is free here cannot get a
+    /// writer before this returns.
+    pub(crate) fn drain_parts(&self) {
+        if lock(&self.inner.paused).is_some() {
+            return; // the PC library may be missing
+        }
+        let Ok(any) = self.inner.placement.part_path(&BlobHash([0; 32])) else { return };
+        let db = lock(&self.inner.db);
+        let Some(Ok(dir)) = any.parent().map(std::fs::read_dir) else { return };
+        for path in dir.flatten().map(|e| e.path()) {
+            let keep = match path.extension().and_then(|x| x.to_str()) {
+                Some("part") => {
+                    let mut h = [0u8; 32];
+                    hex::decode_to_slice(path.file_stem().unwrap_or_default().as_encoded_bytes(), &mut h).is_err()
+                        || lock(&self.inner.fetching).contains_key(&BlobHash(h))
+                        || store::download_wanted(&db.conn, BlobHash(h)).unwrap_or(true)
+                }
+                Some("adopt" | "restore") => false,
+                _ => true,
+            };
+            if keep {
+                continue;
+            }
+            if let Err(e) = std::fs::remove_file(&path) {
+                tracing::warn!("partial file not removed, trying again later: {e}");
+            }
+        }
+    }
+
     /// Delete the thumbnails a purge queued, unless a live item still uses the same file. A
     /// thumbnail that cannot be deleted stays queued and is tried again after the next sweep.
     pub(crate) fn drain_thumbs(&self) {
+        self.drain_parts();
         let db = lock(&self.inner.db);
         self.scrub_backups(&db.conn);
         let queued = match store::thumbs_to_delete(&db.conn) {

@@ -68,7 +68,7 @@ pub fn name_items(c: &Connection, mut rows: Vec<ActivityEntry>) -> Result<Vec<Ac
     for r in &mut rows {
         let Some(id) = r.item.filter(|_| r.action != ActivityAction::Renamed) else { continue };
         let Some((rec, _)) = crate::store::get_item(c, id)? else { continue };
-        // A deleted-forever item has no name left: its rows keep the detail they were logged with.
+        // A deleted-forever item has no name left: its rows keep their text, without the names (HOLDS_A_NAME).
         if rec.name.val.is_empty() {
             continue;
         }
@@ -81,6 +81,9 @@ pub fn name_items(c: &Connection, mut rows: Vec<ActivityEntry>) -> Result<Vec<Ac
     }
     Ok(rows)
 }
+
+/// Rows whose text holds the item's file name. Deleting an item forever empties them.
+pub const HOLDS_A_NAME: &str = "(action = 'renamed' OR (action = 'conflict' AND detail LIKE 'name: %'))";
 
 /// Delete rows with at < now - KEEP_DAYS. Returns rows deleted.
 pub fn trim(c: &Connection, now: i64) -> Result<usize> {

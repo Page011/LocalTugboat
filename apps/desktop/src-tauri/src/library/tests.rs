@@ -1653,6 +1653,23 @@ mod placement {
         assert_eq!(p.relocate(&t).unwrap(), dir.join("x.jpg"));
     }
 
+    // The library folder was renamed in Explorer: a restore must not make a new, empty one in its place, which
+    // the app would then take for the real library.
+    #[test]
+    fn a_restore_never_makes_a_missing_library_folder_again() {
+        let (_t, p, root) = rig();
+        let t = target(1, "x.jpg", FolderId(uuid::Uuid::from_u128(0x100)), FolderKind::User, "Work");
+        let placed = p.commit(&part(&p, &t, &jpeg(1, 64)), &t).unwrap();
+        let binned = p.to_bin(&FileTarget { current: Some(placed), ..t.clone() }).unwrap();
+        let away = root.with_file_name("renamed");
+        std::fs::rename(&root, &away).unwrap();
+        let tb = FileTarget { current: Some(binned.clone()), ..t };
+        assert!(p.from_bin(&tb).is_err());
+        assert!(!root.exists() && binned.exists());
+        std::fs::rename(&away, &root).unwrap();
+        assert_eq!(p.from_bin(&tb).unwrap(), root.join("Work").join("x.jpg"));
+    }
+
     #[test]
     fn a_locked_bin_file_makes_from_bin_fail_cleanly_and_retry_without_copies() {
         use std::os::windows::fs::OpenOptionsExt;
