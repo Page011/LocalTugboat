@@ -19,7 +19,7 @@ The Windows app updates itself: once a day it checks GitHub for a newer version 
 ## Link your phone
 
 1. Install Tugboat on the PC and on the phone.
-2. On the PC, click Link phone to show the QR code. On the phone, scan it.
+2. On the PC, click Link phone, then Show QR code. On the phone, scan it.
 3. Check that both screens show the same 6-digit code, then click Link on the PC.
 
 One phone can link up to 5 PCs. More in the [help page](https://page011.github.io/LocalTugboat/help.html).
@@ -41,7 +41,7 @@ Before the first release, and whenever the secrets are missing: set up the updat
 1. Set the same version in `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/package.json` and `[workspace.package]` in the root `Cargo.toml` (the desktop crate inherits it). Run `cargo check -p tugboat-desktop` so `Cargo.lock` updates, and commit all four files.
 2. Commit to `main` and push `main` first. Then tag `vX.Y.Z` on that commit and push the tag (a tag pushed before its commit is on `main` on GitHub fails the run after the full build; push `main`, then use "Re-run failed jobs").
 3. GitHub Actions (`.github/workflows/release.yml`) runs the checks, builds the installer, signs it in a separate job that builds nothing (the build job never gets the key), and creates a draft release with the installer, its `.sha256` file and `latest.json` (the file the app's update check reads; leave it attached). The run fails if the tag and the three versions differ, if the tag is not on `main`, if the tag was moved during the run, or if `Cargo.lock` is out of date.
-4. Check the draft release and its installer, then publish it. Installed PCs find the new version once the release is published (a draft is invisible to them) and check at most once a day. A tag with a suffix (`v0.4.0-rc.1`) is made as a pre-release: installed PCs never receive it unless you untick the pre-release box.
+4. Check the draft release and its installer, then publish it. Installed PCs find the new version once the release is published (a draft is invisible to them) and normally check once a day. A tag with a suffix (`v0.4.0-rc.1`) is made as a pre-release: installed PCs never receive it unless you untick the pre-release box.
 
 The Android version (`versionName` and `versionCode` in `apps/android/app/build.gradle.kts`) is set separately; the workflow does not check it.
 
@@ -60,7 +60,7 @@ The Windows app only installs an update that is signed with the update key. Make
 
 Needs Bun and Rust (see `RUST_VERSION` and `BUN_VERSION` in the release workflow for the pinned versions).
 
-- Windows: also needs the Visual Studio C++ Build Tools (MSVC Rust target). In `apps/desktop` run `bun install`, then `bun run tauri build`. The installer lands in `target/release/bundle/nsis`. The build also signs the installer for the update check, so it needs the real public key in `tauri.conf.json` and `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in your environment (see Update key below). Without them it ends with an error after writing the installer. For a local test build that is not meant for updates, switch the signing off: `bun run tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` (in `cmd.exe`: `--config "{\"bundle\":{\"createUpdaterArtifacts\":false}}"`).
+- Windows: also needs the Visual Studio C++ Build Tools (MSVC Rust target). In `apps/desktop` run `bun install`, then `bun run tauri build`. The installer lands in `target/release/bundle/nsis`. The build also signs the installer for the update check, so it needs the real public key in `tauri.conf.json` and `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in your environment (see Update key above). Without them it ends with an error after writing the installer. For a local test build that is not meant for updates, switch the signing off, in Git Bash: `bun run tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` (in `cmd.exe`: `--config "{\"bundle\":{\"createUpdaterArtifacts\":false}}"`).
 - Android: needs the Android SDK with platform 37 (Gradle finds it through `ANDROID_HOME` or `sdk.dir` in `apps/android/local.properties`; Android Studio's SDK Manager installs it), the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, `cargo-ndk`, NDK 30.0.16248370 (`ANDROID_NDK_HOME`, the default used by `build-rust.cmd`) and JDK 17. Run `apps/android/build-rust.cmd` (it builds the Windows host library first, so the Visual Studio C++ Build Tools are needed here too), then `gradlew.bat bundleRelease` in `apps/android`. The bundle is unsigned: sign it before uploading to Google Play.
 
 ## Licence

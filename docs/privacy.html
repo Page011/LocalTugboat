@@ -53,7 +53,7 @@
     <ul>
       <li>We run no server for Local Tugboat. We do not receive your files, photos, location or any other data.</li>
       <li>There is no account, no advertising and no analytics.</li>
-      <li>Phone and PC talk only to each other, on your local network.</li>
+      <li>Phone and PC talk only to each other, on your local network. If you link more than one PC, every linked PC gets the files in Tugboat, including files added on another linked PC.</li>
       <li>Everything the apps store stays on your phone and your PC. Files leave when you delete them or when they expire.</li>
       <li>The only internet use is the Windows app's daily check for a newer version, which you can turn off. It sends nothing about you or your files. See <a href="#update">Internet use</a>.</li>
     </ul>
@@ -69,7 +69,7 @@
         <tr><th scope="row">Local network</th><td>Android 17 and newer require this permission for traffic to devices on your own network. Without it, sync cannot work.</td></tr>
         <tr><th scope="row">Internet, network state, Wi-Fi state, Wi-Fi multicast</th><td>Android requires these for the phone to open a connection to your PC, notice when Wi-Fi changes, and look for your PC on the local network. They are used only on the local network.</td></tr>
         <tr><th scope="row">Notifications</th><td>Show that sync is running, and alert you when there is a problem, such as low phone storage.</td></tr>
-        <tr><th scope="row">Foreground service (connected device)</th><td>Keeps the link to your PC alive while the app is closed, so photos sync without opening the app. You can turn this off in Settings ("Stay connected in background").</td></tr>
+        <tr><th scope="row">Foreground service (connected device)</th><td>Keeps the link to your PC alive while the app is closed, so photos sync without opening the app. You can turn this off in Settings ("Stay connected in background"). The app then syncs while it is open, and about every 15 minutes in the background while a PC is linked.</td></tr>
         <tr><th scope="row">Run at start-up</th><td>Restart that sync service after the phone restarts, if a PC is linked.</td></tr>
       </tbody>
     </table>
@@ -84,7 +84,7 @@
       <li>All of it sits in the app's private storage. Android removes it when you uninstall the app.</li>
       <li>The phone's key is protected by the Android Keystore.</li>
       <li>The app is excluded from Android cloud backup and device-to-device transfer.</li>
-      <li>If you choose Save to gallery, a copy goes to Pictures/Tugboat or Movies/Tugboat on the phone.</li>
+      <li>If you choose Save on a photo or video, a copy goes to Pictures/Tugboat or Movies/Tugboat on the phone.</li>
     </ul>
     <h3>On your PC</h3>
     <ul>
@@ -119,10 +119,11 @@
 
     <h2 id="delete">How to delete your data</h2>
     <ul>
-      <li><strong>One item:</strong> Delete it, then choose Delete forever in the Bin. The file is removed and can never be restored. A small record stays in the app's database on each device (type, size, dates and a checksum) so the item cannot come back. Uninstalling the app removes it. Delete forever reaches each other linked device the next time it syncs. Empty Bin does this for everything in the Bin. Items you delete without Delete forever are removed when the Bin time ends (7 days by default).</li>
-      <li><strong>Phone, everything:</strong> uninstall the app. Android removes the app's data. Copies you saved with Save to gallery stay in Pictures/Tugboat and Movies/Tugboat. Delete those in your gallery app.</li>
-      <li><strong>PC, everything:</strong> uninstall Local Tugboat. Then check the library folder (<code>%USERPROFILE%\Local Tugboat</code> or the folder you chose) and <code>%LOCALAPPDATA%\Local Tugboat</code>, and delete them if you want your files gone.</li>
-      <li><strong>Stop sharing with a PC:</strong> unlink it. See the <a href="help.html#unlink">help page</a>. Files already synced stay on both devices until you delete them.</li>
+      <li><strong>One item:</strong> Delete it, then choose Delete forever in the Bin. The file is removed and can never be restored. A small record stays in the app's database on each device (type, size, dates and a checksum) so the item cannot come back. On the phone, uninstalling the app removes that record. On the PC it stays until you delete <code>%LOCALAPPDATA%\Local Tugboat</code>. Delete forever reaches each other linked device the next time it syncs. Empty Bin does this for everything in the Bin.</li>
+      <li><strong>Items you delete without Delete forever, and items that expire:</strong> the file is removed when the Bin time ends (7 days by default). The item's name and, for photos and videos, a small preview picture stay in the app's data on each device. To remove those too, choose Delete forever while the item is still in the Bin.</li>
+      <li><strong>Phone, everything:</strong> uninstall the app. Android removes the app's data. Copies you made with Save stay in Pictures/Tugboat and Movies/Tugboat. Delete those in your gallery app.</li>
+      <li><strong>PC, everything:</strong> uninstall Local Tugboat. Then check the library folder (<code>%USERPROFILE%\Local Tugboat</code> or the folder you chose) and <code>%LOCALAPPDATA%\Local Tugboat</code>, and delete them if you want your files gone. The app window's own data is in <code>%LOCALAPPDATA%\app.localtugboat.desktop</code>: delete that folder too if it is still there. The PC's key stays in Windows Credential Manager until you remove it there (Windows Credentials, <code>pc-secret-key.Local Tugboat</code>).</li>
+      <li><strong>Stop sharing with a PC:</strong> unlink it. See the <a href="help.html#unlink">help page</a>. Files already synced stay on both devices until you delete them or they expire.</li>
     </ul>
     <p>We hold no copy of your data, so there is nothing for us to delete.</p>
 
