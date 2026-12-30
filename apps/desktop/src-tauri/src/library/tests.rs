@@ -960,9 +960,10 @@ fn an_open_prompt_survives_a_scan_that_cannot_look_into_the_folder() {
     std::fs::rename(r.root.join(".Work"), r.root.join("Work")).unwrap();
     assert_eq!(r.scan(10).binned, 0);
     assert_eq!(r.lib.status().health, asking);
-    // [Keep waiting], then the app restarts: still asking.
+    // [Keep waiting], then the app restarts: still asking, also before the first scan.
     r.lib.resolve_missing(false).unwrap();
     r.restart();
+    assert_eq!(r.lib.status().health, asking);
     assert_eq!(r.scan(10).binned, 0);
     assert_eq!(r.lib.status().health, asking);
     assert_eq!(r.deleted_count(), 0);

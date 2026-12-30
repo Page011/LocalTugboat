@@ -179,6 +179,12 @@ impl Core {
     /// default folders, run one bin::sweep. Returns the core and an event receiver (more
     /// via `subscribe`).
     pub fn open(cfg: CoreConfig, clock: Arc<dyn Clock>, placement: Arc<dyn Placement>) -> Result<(Core, broadcast::Receiver<Event>)> {
+        Core::open_paused(cfg, clock, placement, None)
+    }
+
+    /// `open`, paused from the first moment when there is a reason: no sweep and no sync until
+    /// `set_paused(None)`.
+    pub fn open_paused(cfg: CoreConfig, clock: Arc<dyn Clock>, placement: Arc<dyn Placement>, paused: Option<String>) -> Result<(Core, broadcast::Receiver<Event>)> {
         let db = Db::open(&cfg.data_dir)?;
         store::ensure_self(&db.conn, cfg.self_id, &cfg.device_name, cfg.role)?;
         let thumbs = cfg.data_dir.join("thumbs");
@@ -195,7 +201,7 @@ impl Core {
                 kick: Signal::new(),
                 wake: Signal::new(),
                 status: Mutex::new(StatusInner::default()),
-                paused: Mutex::new(None),
+                paused: Mutex::new(paused),
                 net: Mutex::new(None),
                 active: Mutex::new(HashMap::new()),
                 pairing: Mutex::new(None),

@@ -206,7 +206,7 @@ impl Backend {
             device_name: opts.device_name.clone(),
             app_version: opts.app_version.clone(),
         };
-        let (core, rx) = Core::open(core_cfg, Arc::new(SystemClock), place.clone()).map_err(|e| format!("{e}"))?;
+        let (core, rx) = Core::open_paused(core_cfg, Arc::new(SystemClock), place.clone(), cfg.asking()).map_err(|e| format!("{e}"))?;
 
         let worker: Arc<Mutex<Option<Worker>>> = Arc::new(Mutex::new(None));
         let shared = Arc::new(Shared { emitter: emitter.clone(), worker: worker.clone(), tray: Mutex::new(None), pairing_open: AtomicBool::new(false) });

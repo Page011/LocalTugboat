@@ -66,6 +66,10 @@ pub struct LibraryConfig {
     pub asked: BTreeSet<ItemId>,
 }
 
+pub fn missing_text(n: usize) -> String {
+    format!("{n} FILES MISSING - move them to the Bin or keep waiting")
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("LIBRARY CONFIG UNREADABLE - {path}: {msg}")]
@@ -73,6 +77,11 @@ pub enum ConfigError {
 }
 
 impl LibraryConfig {
+    /// The pause reason while a missing-files prompt is unanswered.
+    pub fn asking(&self) -> Option<String> {
+        (!self.asked.is_empty()).then(|| missing_text(self.asked.len()))
+    }
+
     /// A missing file is a first run (default config); an unreadable or corrupt one is an error.
     pub fn load(data_dir: &Path) -> Result<LibraryConfig, ConfigError> {
         let p = data_dir.join(FILE_NAME);

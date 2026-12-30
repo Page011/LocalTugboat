@@ -1120,7 +1120,7 @@ impl Inner {
         let asked = st.bulk.as_ref().is_some_and(|b| ids.iter().any(|i| b.ids.contains(i)));
         if (over || asked) && !force {
             st.bulk = Some(Bulk { missing: n, total, ids: ids.iter().copied().collect() });
-            self.set_pause(st, Some(PauseKind::Bulk), Some(format!("{n} FILES MISSING - move them to the Bin or keep waiting")));
+            self.set_pause(st, Some(PauseKind::Bulk), Some(config::missing_text(ids.len())));
             return;
         }
         // The user confirmed the files the prompt named. Files that went missing after the

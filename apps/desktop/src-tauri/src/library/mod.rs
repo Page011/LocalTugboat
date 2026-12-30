@@ -202,14 +202,21 @@ impl Library {
                 Err(why) => tracing::info!("default library folder not used: {why}"),
             }
         }
-        // The counts are placeholders: the first scan makes them again before anything is shown.
-        let asked = cfg.asked.len() as u32;
-        let bulk = (asked > 0).then(|| Bulk { missing: asked, total: asked, ids: cfg.asked.iter().copied().collect() });
+        // A prompt left unanswered holds sync from the start; the first scan counts again.
+        let pause_reason = cfg.asking();
+        let bulk = pause_reason.is_some().then(|| Bulk {
+            missing: cfg.asked.len() as u32,
+            total: core.held_files().map_or(cfg.asked.len(), |h| h.len()) as u32,
+            ids: cfg.asked.iter().copied().collect(),
+        });
+        if pause_reason.is_some() {
+            core.set_paused(pause_reason.clone());
+        }
         let st = State {
             cfg,
             legacy_closed: false,
-            pause: None,
-            pause_reason: None,
+            pause: bulk.is_some().then_some(PauseKind::Bulk),
+            pause_reason,
             bulk,
             not_synced: Vec::new(),
             pending: HashMap::new(),
