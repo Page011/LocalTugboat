@@ -244,8 +244,13 @@ impl PcLibrary {
         self.switching.store(on, Ordering::SeqCst);
     }
 
+    /// The library is being moved to a new folder.
+    pub fn switching(&self) -> bool {
+        self.switching.load(Ordering::SeqCst)
+    }
+
     fn not_switching(&self) -> Result<()> {
-        if self.switching.load(Ordering::SeqCst) {
+        if self.switching() {
             return Err(CoreError::Paused("MOVING LIBRARY - please wait".into()));
         }
         Ok(())

@@ -66,6 +66,8 @@ pub const WARMUP: Duration = Duration::from_secs(120);
 pub const DAILY_SECS: i64 = 24 * 60 * 60;
 /// A peer's refusal brings the next check forward, but never within this long of the last one.
 pub const REFUSAL_GAP_SECS: i64 = 60 * 60;
+/// A check that found no connection never reached GitHub: the next one goes out after this long, not after a day.
+pub const OFFLINE_GAP_SECS: i64 = 60 * 60;
 /// How often the schedule looks at the clock. No request goes out unless `decide` says so.
 pub const TICK: Duration = Duration::from_secs(60);
 /// The `latest.json` request.
@@ -137,13 +139,13 @@ pub struct Inputs {
     pub override_url: bool,
     /// The Settings switch.
     pub enabled: bool,
-    /// A verified update is already waiting.
-    pub update_ready: bool,
     /// Unix seconds.
     pub now: i64,
     /// The warm-up after start is over.
     pub warmup_over: bool,
     pub last_check: Option<i64>,
+    /// The last check found no connection.
+    pub offline: bool,
     /// An update was found before the last restart and has not been fetched again yet.
     pub found_pending: bool,
     /// A device refused this PC as the older side and no check has answered it yet.
@@ -155,7 +157,6 @@ pub enum Skip {
     NoKey,
     QaProfile,
     Off,
-    UpdateReady,
     Warmup,
     NotDue,
 }
@@ -174,7 +175,8 @@ pub enum Decision {
     Check(Why),
 }
 
-/// Should a check go out now? The one place the schedule is decided.
+/// Should a check go out now? The one place the schedule is decided. A waiting update changes nothing here: a newer
+/// version must still replace it, and a withdrawn one must go.
 pub fn decide(i: &Inputs) -> Decision {
     if !i.key_ok {
         return Decision::Skip(Skip::NoKey);
@@ -184,9 +186,6 @@ pub fn decide(i: &Inputs) -> Decision {
     }
     if !i.enabled {
         return Decision::Skip(Skip::Off);
-    }
-    if i.update_ready {
-        return Decision::Skip(Skip::UpdateReady);
     }
     // A time in the future (the clock was set back) counts as long ago: the next check re-stamps it.
     let waited = |secs: i64| i.last_check.is_none_or(|t| t > i.now || i.now - t >= secs);
@@ -199,7 +198,7 @@ pub fn decide(i: &Inputs) -> Decision {
     if i.found_pending {
         return Decision::Check(Why::Found);
     }
-    if waited(DAILY_SECS) {
+    if waited(if i.offline { OFFLINE_GAP_SECS } else { DAILY_SECS }) {
         Decision::Check(Why::Daily)
     } else {
         Decision::Skip(Skip::NotDue)
@@ -328,15 +327,14 @@ impl fmt::Debug for Pending {
 pub enum Checked {
     /// The newest published version is not newer than this one.
     NoUpdate,
+    /// The offered version is the one already downloaded: nothing was downloaded again.
+    Waiting,
     Ready(Box<Pending>),
 }
 
-/// Runs just before the installer starts.
-pub type BeforeExit = Arc<dyn Fn() + Send + Sync>;
-
-/// Ask the endpoint, and when it offers a strictly newer version, download it and verify the signature. Only a
-/// verified download comes back as `Ready`. One attempt: the caller decides when to try again.
-pub async fn fetch<R: Runtime>(app: &AppHandle<R>, ov: &Overrides, before_exit: Option<BeforeExit>) -> Result<Checked, Failed> {
+/// Ask the endpoint, and when it offers a strictly newer version that is not the `waiting` one, download it and verify
+/// the signature. Only a verified download comes back as `Ready`. One attempt: the caller decides when to try again.
+pub async fn fetch<R: Runtime>(app: &AppHandle<R>, ov: &Overrides, waiting: Option<&str>) -> Result<Checked, Failed> {
     let check = |kind: Failure| Failed { stage: Stage::Check, kind };
     // Always "strictly newer", whatever `allowDowngrades` says in the config.
     let mut builder = app.updater_builder().timeout(CHECK_TIMEOUT).version_comparator(|current, release| release.version > current);
@@ -350,9 +348,9 @@ pub async fn fetch<R: Runtime>(app: &AppHandle<R>, ov: &Overrides, before_exit: 
     if let Some(key) = &ov.pubkey {
         builder = builder.pubkey(key.clone());
     }
-    if let Some(hook) = before_exit {
-        builder = builder.on_before_exit(move || hook());
-    }
+    // An empty hook, not none: the plugin's default one clears the tray icons and hides the window just before Windows
+    // asks for permission, and after a No the app would run on with neither. `install` hides the tray itself.
+    builder = builder.on_before_exit(|| {});
     let updater = builder.build().map_err(|e| check(classify(&e)))?;
     let mut update = match updater.check().await {
         Ok(Some(u)) => u,
@@ -362,6 +360,9 @@ pub async fn fetch<R: Runtime>(app: &AppHandle<R>, ov: &Overrides, before_exit: 
     // The plugin applied the same rule; this one stands on its own.
     if !is_newer(&update.current_version, &update.version) {
         return Ok(Checked::NoUpdate);
+    }
+    if waiting == Some(update.version.as_str()) {
+        return Ok(Checked::Waiting);
     }
     update.timeout = Some(DOWNLOAD_TIMEOUT);
     // `download` verifies the signature against the public key and the version it was signed for.
@@ -384,6 +385,8 @@ pub struct Updates {
     /// The day number of the last "no update information" line, -1 after any other outcome: a run of the same
     /// failure is logged once a day, not once a check.
     no_release_day: AtomicI64,
+    /// The last check found no connection (see `OFFLINE_GAP_SECS`).
+    offline: AtomicBool,
     /// An update was found before the last restart: fetch it again once the warm-up is over.
     found_pending: AtomicBool,
     /// Notified when the switch goes off, to stop a check or download in flight.
@@ -453,6 +456,7 @@ impl Updates {
             ready: Mutex::new(None),
             installing: AtomicBool::new(false),
             no_release_day: AtomicI64::new(-1),
+            offline: AtomicBool::new(false),
             found_pending: AtomicBool::new(found_pending),
             off: Notify::new(),
         }
@@ -487,16 +491,16 @@ impl Updates {
         lock(&self.ready).as_ref().map(|p| UpdateReady { version: p.version.clone() })
     }
 
-    fn inputs(&self, key_ok: bool, override_url: bool) -> Inputs {
+    pub fn inputs(&self, key_ok: bool, override_url: bool) -> Inputs {
         Inputs {
             key_ok,
             qa_profile: self.backend.paths_profile_active(),
             override_url,
             enabled: self.enabled(),
-            update_ready: lock(&self.ready).is_some(),
             now: now_secs(),
             warmup_over: self.started.elapsed() >= WARMUP,
             last_check: self.last_check(),
+            offline: self.offline.load(Ordering::SeqCst),
             found_pending: self.found_pending(),
             refusal_hint: self.backend.update_hint(),
         }
@@ -511,7 +515,7 @@ impl Updates {
     }
 
     /// One scheduled or hinted check, start to finish. Every outcome ends in one log line.
-    async fn run_check(&self, app: &AppHandle, ov: &Overrides, why: Why) {
+    pub async fn run_check<R: Runtime>(&self, app: &AppHandle<R>, ov: &Overrides, why: Why) {
         self.stamp(now_secs());
         self.backend.clear_update_hint();
         self.found_pending.store(false, Ordering::SeqCst);
@@ -520,16 +524,22 @@ impl Updates {
             Why::Refused => tracing::info!("update check: a linked device needs a newer version here"),
             Why::Found => tracing::info!("update check: an update was found before the last restart"),
         }
+        let waiting = self.ready().map(|u| u.version);
         // Switching the check off stops the request or the download at once and drops its result.
-        let Some(outcome) = until_off(&self.off, || self.enabled(), fetch(app, ov, Some(self.exit_hook(app)))).await else {
+        let Some(outcome) = until_off(&self.off, || self.enabled(), fetch(app, ov, waiting.as_deref())).await else {
             tracing::info!("update check stopped: switched off");
             return;
         };
+        self.offline.store(matches!(outcome, Err(Failed { kind: Failure::Offline, .. })), Ordering::SeqCst);
         match outcome {
             Ok(Checked::NoUpdate) => {
                 self.no_release_day.store(-1, Ordering::SeqCst);
-                clear_value(&self.backend, FOUND_KEY);
                 tracing::info!("update check: this version is the newest");
+                self.withdraw(app);
+            }
+            Ok(Checked::Waiting) => {
+                self.no_release_day.store(-1, Ordering::SeqCst);
+                tracing::info!("update check: the waiting update is still the newest");
             }
             Ok(Checked::Ready(p)) => {
                 self.no_release_day.store(-1, Ordering::SeqCst);
@@ -539,10 +549,10 @@ impl Updates {
                     tracing::warn!("found update not saved: {e}");
                 }
                 *lock(&self.ready) = Some(*p);
-                announce(app, &version);
+                announce(app, Some(&version));
             }
+            // An error status looks the same as "nothing published", so a found update stays.
             Err(f) if f.kind == Failure::NoRelease => {
-                clear_value(&self.backend, FOUND_KEY);
                 if no_release_is_news(self.no_release_day.swap(now_secs().div_euclid(DAILY_SECS), Ordering::SeqCst), now_secs()) {
                     tracing::info!("{f}");
                 }
@@ -554,23 +564,26 @@ impl Updates {
         }
     }
 
-    /// Before the installer starts: hide the tray icon (the process exits right after, which would leave a dead icon
-    /// until the mouse passes over it) and stop sync. `install` undoes both if the installer does not start.
-    fn exit_hook(&self, app: &AppHandle) -> BeforeExit {
-        let backend = self.backend.clone();
-        let app = app.clone();
-        Arc::new(move || {
-            shell::set_tray_visible(&app, false);
-            tauri::async_runtime::block_on(backend.quiesce());
-        })
+    /// Nothing newer than the running version is published any more: stop offering the update that was found.
+    fn withdraw<R: Runtime>(&self, app: &AppHandle<R>) {
+        // An install that is running keeps its update; if the user says no to it, the next check withdraws it.
+        if self.installing.load(Ordering::SeqCst) {
+            return;
+        }
+        clear_value(&self.backend, FOUND_KEY);
+        if lock(&self.ready).take().is_some() {
+            tracing::info!("update check: the waiting update is no longer published");
+            announce(app, None);
+        }
     }
 }
 
-fn announce(app: &AppHandle, version: &str) {
-    if let Err(e) = app.emit_to(MAIN, ev::UPDATE_READY, UpdateReady { version: version.to_string() }) {
+/// Show the banner and the tray item for `version`, or remove both (None).
+fn announce<R: Runtime>(app: &AppHandle<R>, version: Option<&str>) {
+    if let Err(e) = app.emit_to(MAIN, ev::UPDATE_READY, version.map(|v| UpdateReady { version: v.to_string() })) {
         tracing::warn!("update banner not delivered: {e}");
     }
-    shell::set_update_item(app, Some(version));
+    shell::set_update_item(app, version);
 }
 
 /// `plugins.updater.pubkey` from `tauri.conf.json`; empty when missing.
@@ -605,30 +618,40 @@ pub fn start(app: &AppHandle, backend: Arc<Backend>) -> Arc<Updates> {
 
 /// Install the waiting update. Blocking: call off the UI thread.
 ///
-/// On Windows the plugin writes the installer to a temp folder, runs `before_exit` (hide the tray, stop sync), starts
-/// the installer in passive mode through ShellExecute (Windows asks for administrator rights: the install is per
-/// machine) and, once it started, exits this process with code 0; the installer restarts the app when it is done.
-/// So a call that returns means the installer did not start. `Ok(false)`: the user said no to the Windows prompt,
-/// nothing changed and the update stays waiting. Any other failure is an error for the UI.
-pub fn install(app: &AppHandle, st: &Updates) -> CmdResult<bool> {
+/// On Windows the plugin checks the signature again, writes the installer to a temp folder, starts it in passive mode
+/// through ShellExecute (Windows asks for administrator rights: the install is per machine) and, once it started,
+/// exits this process with code 0; the installer restarts the app when it is done. So a call that returns means the
+/// installer did not start. `Ok(false)`: the user said no to the Windows prompt, nothing changed and the update stays
+/// waiting. Any other failure is an error for the UI.
+pub fn install<R: Runtime>(app: &AppHandle<R>, st: &Updates) -> CmdResult<bool> {
     let Some(p) = lock(&st.ready).clone() else {
         return Err(CmdError::new("update", "NO UPDATE READY"));
     };
-    if st.installing.swap(true, Ordering::SeqCst) {
-        return Ok(true); // the Windows prompt from the first click is still open
-    }
+    // Held to the end: the process exits when the installer starts, which would cut a copy.
+    let Some(_copies) = st.backend.hold_copies() else {
+        if st.installing.load(Ordering::SeqCst) {
+            return Ok(true); // the first click holds it: its Windows prompt is still open
+        }
+        return Err(CmdError::new("update", "COPY RUNNING - install when it is finished"));
+    };
+    st.installing.store(true, Ordering::SeqCst);
     tracing::info!("update install: starting version {}", p.version);
+    // Before the plugin writes the installer to the temp folder: this can wait minutes for the library thread, and the
+    // file must not lie there meanwhile. The tray goes last (the exit would leave a dead icon until the mouse passes
+    // over it), so the app stays visible during the wait.
+    tauri::async_runtime::block_on(st.backend.quiesce());
+    shell::set_tray_visible(app, false);
     // The installer restarts the app with this run's arguments (--minimized after a start with Windows): mark that
     // the next start shows the window. A call that returns means no installer started, so the mark goes again.
     if let Err(e) = st.backend.core.set_value(SHOW_AFTER_KEY, "1") {
         tracing::warn!("restart mark not saved: {e}");
     }
     let result = p.update.install(&p.bytes[..]);
+    // Only here when the installer did not start: put everything back.
     clear_value(&st.backend, SHOW_AFTER_KEY);
-    st.installing.store(false, Ordering::SeqCst);
-    // Only here when the installer did not start: put back what the hook stopped.
-    tauri::async_runtime::block_on(st.backend.resume());
     shell::set_tray_visible(app, true);
+    tauri::async_runtime::block_on(st.backend.resume());
+    st.installing.store(false, Ordering::SeqCst);
     match result {
         Ok(()) => Ok(true),
         Err(e) if is_declined(&e) => {
@@ -667,7 +690,7 @@ mod tests {
     const T0: i64 = 1_800_000_000;
 
     fn base() -> Inputs {
-        Inputs { key_ok: true, qa_profile: false, override_url: false, enabled: true, update_ready: false, now: T0 + 10_000, warmup_over: true, last_check: None, found_pending: false, refusal_hint: false }
+        Inputs { key_ok: true, qa_profile: false, override_url: false, enabled: true, now: T0 + 10_000, warmup_over: true, last_check: None, offline: false, found_pending: false, refusal_hint: false }
     }
 
     #[test]
@@ -804,10 +827,15 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_update_stops_further_checks() {
+    fn a_check_without_a_connection_is_tried_again_after_an_hour() {
         let mut i = base();
-        i.update_ready = true;
-        assert_eq!(decide(&i), Decision::Skip(Skip::UpdateReady));
+        i.offline = true;
+        i.last_check = Some(i.now - OFFLINE_GAP_SECS + 1);
+        assert_eq!(decide(&i), Decision::Skip(Skip::NotDue), "not on every tick");
+        i.last_check = Some(i.now - OFFLINE_GAP_SECS);
+        assert_eq!(decide(&i), Decision::Check(Why::Daily));
+        i.offline = false;
+        assert_eq!(decide(&i), Decision::Skip(Skip::NotDue), "a check that got an answer counts for the day");
     }
 
     #[test]
@@ -949,7 +977,10 @@ mod tests {
         assert_eq!(up["windows"]["installMode"], "passive");
         assert_eq!(up["requireSignedVersion"], true, "a manifest cannot pair a new version number with an old signed file");
         assert_eq!(conf["bundle"]["createUpdaterArtifacts"], true);
-        assert!(up["pubkey"].is_string());
+        // The app decodes the key strictly: with a stray line break in it every update is rejected, and no update could
+        // repair that.
+        let key = up["pubkey"].as_str().unwrap();
+        assert!(key == PLACEHOLDER_PUBKEY || (key.len().is_multiple_of(4) && !key.contains(char::is_whitespace)), "not a usable key: {key:?}");
     }
 
     /// The window can never call the plugin's own commands: only this module's wrappers, which check the caller.
