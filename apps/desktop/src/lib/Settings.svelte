@@ -29,14 +29,17 @@
     if (app.settings && !binDirty && binError === null) binText = String(app.settings.bin_days);
   });
 
-  async function setAutostart(on: boolean) {
+  // The box is set by hand: after a failed save the value is what it was, so Svelte leaves the box as it was clicked.
+  async function setAutostart(box: HTMLInputElement) {
+    const on = box.checked;
     await act(() => api.setAutostart(on));
-    autostart = await api.autostart().catch(() => on);
+    box.checked = autostart = await api.autostart().catch(() => on);
   }
 
-  async function setUpdateCheck(on: boolean) {
+  async function setUpdateCheck(box: HTMLInputElement) {
+    const on = box.checked;
     await act(() => api.setUpdateCheck(on));
-    updateCheck = await api.updateCheck().catch(() => on);
+    box.checked = updateCheck = await api.updateCheck().catch(() => on);
   }
 
   // One save at a time, the LAST submitted value wins: a second submit while a save runs is queued, never skipped
@@ -97,12 +100,12 @@
     <div class="card block">
       <h2>General</h2>
       <label class="field">
-        <input type="checkbox" checked={autostart ?? false} disabled={autostart === null} onchange={(e) => setAutostart(e.currentTarget.checked)} />
+        <input type="checkbox" checked={autostart ?? false} disabled={autostart === null} onchange={(e) => setAutostart(e.currentTarget)} />
         Start with Windows
       </label>
       <div class="stack">
         <label class="field">
-          <input type="checkbox" checked={updateCheck ?? true} disabled={updateCheck === null} aria-describedby="{uid}-update-help" onchange={(e) => setUpdateCheck(e.currentTarget.checked)} />
+          <input type="checkbox" checked={updateCheck ?? true} disabled={updateCheck === null} aria-describedby="{uid}-update-help" onchange={(e) => setUpdateCheck(e.currentTarget)} />
           {UPDATE_CHECK_LABEL}
         </label>
         <span id="{uid}-update-help" class="muted">{UPDATE_CHECK_HELP}</span>

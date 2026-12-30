@@ -413,6 +413,36 @@ fn an_install_refuses_during_a_copy_and_stops_sync_before_the_plugin_takes_over(
     block_on(be.shutdown());
 }
 
+#[test]
+fn nothing_is_copied_or_moved_once_an_install_has_begun() {
+    let dir = tempfile::tempdir().unwrap();
+    let be = backend(dir.path(), Arc::new(Gate::default()));
+    let (file, new) = (dir.path().join("a.txt"), dir.path().join("new library"));
+    std::fs::write(&file, b"a").unwrap();
+    let to = new.to_str().unwrap();
+
+    let held = be.hold_copies().unwrap();
+    for refused in [be.library_choose(to, false), be.library_locate(to)] {
+        assert_eq!(refused.unwrap_err().kind, "busy");
+    }
+    assert!(!new.exists());
+    // A drop that was let in just before sync stops is answered, not left waiting for a process that ends.
+    let b = be.clone();
+    let late = thread::spawn(move || b.drop_files(NativeDrop::from_native(&[file]), None));
+    thread::sleep(Duration::from_millis(200));
+    assert!(!late.is_finished(), "it waits its turn");
+    block_on(be.quiesce());
+    until("the waiting drop is answered", || late.is_finished());
+    assert!(late.join().unwrap().failed[0].reason.starts_with("NOT COPIED"));
+
+    // The installer did not start: the library can move again.
+    drop(held);
+    block_on(be.resume());
+    be.library_choose(to, false).unwrap();
+    assert!(new.exists());
+    block_on(be.shutdown());
+}
+
 /// Real HTTPS to GitHub, endpoint from the plugin config (no override). Until a release carries `latest.json` the
 /// answer is a 404, which is "no update information", not a failure. Run on a normal PC and behind a company proxy
 /// that re-signs HTTPS: the Windows certificate store decides, not a bundled list of roots.
