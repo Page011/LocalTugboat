@@ -9,8 +9,8 @@ use std::{
 };
 
 use tugboat_core::{
-    facade::device_id_from_secret, names, BlobHash, Core, CoreConfig, FileTarget, FolderKind, ItemId, ItemQuery, ItemView, Placement, Role, Settings,
-    SystemClock, INBOX_ID,
+    facade::device_id_from_secret, names, BlobHash, Core, CoreConfig, FileTarget, FolderKind, ItemId, ItemQuery, ItemView, Placement, Role, SystemClock,
+    INBOX_ID,
 };
 use tugboat_desktop_lib::{
     drop::{copy_dropped, DropReport, DropTarget, NativeDrop},
@@ -26,7 +26,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn loose() -> Rig {
+    fn new() -> Rig {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let root = tmp.path().join("lib");
@@ -35,7 +35,6 @@ impl Rig {
         let cfg = CoreConfig { data_dir: data.clone(), role: Role::Pc, self_id: device_id_from_secret(&secret), device_name: "PC".into(), app_version: "test".into() };
         let (core, _rx) = Core::open(cfg, Arc::new(SystemClock), place.clone()).unwrap();
         let lib = Library::open(core.clone(), place, data.clone(), LibraryConfig::default(), &root, LibraryOptions::default(), Box::new(|_| {})).unwrap();
-        core.save_settings(&Settings { missing_pause_pct: 100, ..Default::default() }).unwrap();
         Rig { tmp, core, lib, root, now: Instant::now() }
     }
 
@@ -88,7 +87,7 @@ impl Rig {
 /// "Dr" and the next pass renames the user's file on disk to "Dr".
 #[test]
 fn adv020_explorer_rename_of_a_dotted_name_with_no_extension_is_kept() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     std::fs::create_dir_all(&r.root).unwrap();
     std::fs::write(r.root.join("Dr. Smith letter"), b"Dear Dr. Smith").unwrap();
     r.settle();
@@ -141,7 +140,7 @@ fn adv020_a_received_file_with_no_extension_never_lands_under_a_photo_extension(
 /// R2: a zero-byte file dropped on the window is copied and becomes an item (any file type).
 #[test]
 fn adv020_a_dropped_zero_byte_file_is_copied() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.settle();
     let src = r.src("empty.txt", b"");
     let rep = r.drop_in_inbox(std::slice::from_ref(&src));
@@ -157,7 +156,7 @@ fn adv020_a_dropped_zero_byte_file_is_copied() {
 /// made through a \\?\ path, e.g. on a USB stick) is refused by a drop and nothing is copied.
 #[test]
 fn adv020_a_dropped_shortcut_with_a_trailing_dot_is_refused() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.settle();
     let d = r.tmp.path().join("usb2");
     std::fs::create_dir_all(&d).unwrap();
@@ -176,7 +175,7 @@ fn adv020_a_dropped_shortcut_with_a_trailing_dot_is_refused() {
 /// drop must say so and leave neither the placed copy nor a temp copy behind.
 #[test]
 fn adv020_a_dropped_program_named_like_a_photo_leaves_nothing_behind() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     r.settle();
     let mut mz = b"MZ\x90\x00".to_vec();
     mz.resize(4096, 1);
@@ -194,7 +193,7 @@ fn adv020_a_dropped_program_named_like_a_photo_leaves_nothing_behind() {
 /// library file of that name: all three survive, nothing is overwritten.
 #[test]
 fn adv020_dropping_two_same_named_files_overwrites_nothing() {
-    let mut r = Rig::loose();
+    let mut r = Rig::new();
     std::fs::create_dir_all(&r.root).unwrap();
     std::fs::write(r.root.join("notes.txt"), b"library copy").unwrap();
     r.settle();

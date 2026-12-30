@@ -7,11 +7,12 @@
 //! (that would orphan every item's file path).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
+use tugboat_core::ItemId;
 
 pub const FILE_NAME: &str = "library.json";
 /// Hidden folder at the library root: identity marker and in-progress downloads only.
@@ -60,6 +61,13 @@ pub struct LibraryConfig {
     /// Non-photo files that were in the library before 0.2.0 (see `LegacyFile`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub legacy: Vec<LegacyFile>,
+    /// The files an unanswered missing-files prompt named, so a restart asks again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub asked: BTreeSet<ItemId>,
+}
+
+pub fn missing_text(n: usize) -> String {
+    format!("{n} FILES MISSING - move them to the Bin or keep waiting")
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +77,11 @@ pub enum ConfigError {
 }
 
 impl LibraryConfig {
+    /// The pause reason while a missing-files prompt is unanswered.
+    pub fn asking(&self) -> Option<String> {
+        (!self.asked.is_empty()).then(|| missing_text(self.asked.len()))
+    }
+
     /// A missing file is a first run (default config); an unreadable or corrupt one is an error.
     pub fn load(data_dir: &Path) -> Result<LibraryConfig, ConfigError> {
         let p = data_dir.join(FILE_NAME);

@@ -148,8 +148,8 @@ export const onTrayState = (cb: (s: TrayState) => void): Promise<UnlistenFn> => 
 export const onDropState = (cb: (s: DropState) => void): Promise<UnlistenFn> => listen<DropState>(EVENTS.dropState, (m) => cb(m.payload));
 export const onDropProgress = (cb: (p: DropProgress) => void): Promise<UnlistenFn> => listen<DropProgress>(EVENTS.dropProgress, (m) => cb(m.payload));
 export const onDropResult = (cb: (r: DropReport) => void): Promise<UnlistenFn> => listen<DropReport>(EVENTS.dropResult, (m) => cb(m.payload));
-/** A newer version was downloaded and its signature checked. */
-export const onUpdateReady = (cb: (u: UpdateReady) => void): Promise<UnlistenFn> => listen<UpdateReady>(EVENTS.updateReady, (m) => cb(m.payload));
+/** A newer version was downloaded and its signature checked. null = it is not offered any more. */
+export const onUpdateReady = (cb: (u: UpdateReady | null) => void): Promise<UnlistenFn> => listen<UpdateReady | null>(EVENTS.updateReady, (m) => cb(m.payload));
 /** The event stream lagged: re-read everything the screen shows. */
 export const onResync = (cb: () => void): Promise<UnlistenFn> => listen(EVENTS.resync, () => cb());
 

@@ -7,7 +7,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, DragDropEvent, Emitter as _, Manager, WindowEvent,
+    AppHandle, DragDropEvent, Emitter as _, Manager, Runtime, WindowEvent,
 };
 
 use crate::{
@@ -157,7 +157,7 @@ pub fn watch_display(app: &AppHandle) {
 pub fn watch_display(_app: &AppHandle) {}
 
 /// The tray menu: Open, Quit, and "Install update X.Y.Z" between them while a verified update waits.
-fn tray_menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<tauri::Wry>> {
+fn tray_menu<R: Runtime>(app: &AppHandle<R>, update: Option<&str>) -> tauri::Result<Menu<R>> {
     let open = MenuItem::with_id(app, "open", "Open Tugboat", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     match update {
@@ -170,7 +170,7 @@ fn tray_menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<tauri:
 }
 
 /// Show (Some) or remove (None) the "Install update" item.
-pub fn set_update_item(app: &AppHandle, version: Option<&str>) {
+pub fn set_update_item<R: Runtime>(app: &AppHandle<R>, version: Option<&str>) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     match tray_menu(app, version) {
         Ok(menu) => {
@@ -183,7 +183,7 @@ pub fn set_update_item(app: &AppHandle, version: Option<&str>) {
 }
 
 /// Hide or show the tray icon (hidden for the moment the update installer takes over).
-pub fn set_tray_visible(app: &AppHandle, visible: bool) {
+pub fn set_tray_visible<R: Runtime>(app: &AppHandle<R>, visible: bool) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         if let Err(e) = tray.set_visible(visible) {
             tracing::warn!("tray icon visibility not changed: {e}");

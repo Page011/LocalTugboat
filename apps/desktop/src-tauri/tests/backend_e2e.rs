@@ -20,7 +20,7 @@ use tugboat_core::{
 use tugboat_desktop_lib::{
     backend::{ev, Backend, Emitter, StartOptions},
     keys::{KeyError, KeyStore},
-    library::LibraryOptions,
+    library::{LibraryHealth, LibraryOptions},
     paths::Paths,
     tray::TrayState,
     updates::{take_show_after_update, Updates, FOUND_KEY, LAST_CHECK_KEY, SETTING_KEY, SHOW_AFTER_KEY},
@@ -269,7 +269,25 @@ async fn a_second_start_on_the_same_profile_keeps_the_identity_and_the_library()
     assert_eq!(second.core.config().self_id, id1, "same key store = same identity");
     assert_eq!(second.library.root().unwrap(), root1, "the library path was remembered");
     assert_eq!(second.items(ItemQuery { limit: 10, ..Default::default() }).unwrap().rows.len(), 1, "no re-import, no duplicate");
+
+    // The app closes with a missing-files prompt unanswered and both files past their time: the
+    // next start is paused before anything else runs, so the file that is there stays there.
+    std::fs::write(root1.join("gone.jpg"), jpeg(6, 500)).unwrap();
+    let rows = || second.items(ItemQuery { limit: 10, ..Default::default() }).unwrap().rows;
+    until("imported", 15, || rows().len() == 2).await;
+    let gone = rows().into_iter().find(|r| r.name == "gone.jpg").unwrap().id;
     second.shutdown().await;
+    second.core.debug_conn(|c| c.execute("UPDATE item SET folder_entered_at = 0", [])).unwrap();
+    drop(second);
+    std::fs::remove_file(root1.join("gone.jpg")).unwrap();
+    let file = dir.join("library.json");
+    let mut cfg: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    cfg["asked"] = serde_json::json!([gone]);
+    std::fs::write(&file, cfg.to_string()).unwrap();
+    let third = Backend::start(mk(), &keys, Arc::new(Collect::default())).await.unwrap();
+    assert_eq!(third.library.status().health, LibraryHealth::BulkMissing { missing: 1, total: 2 });
+    assert!(root1.join("keep.jpg").exists(), "nothing goes to the Bin while the prompt is open");
+    third.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

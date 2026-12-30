@@ -29,7 +29,7 @@ export const app = $state({
   pairing: { t: "idle" } as PairPhase,
   /** The phone logged this PC out: a banner until dismissed or a phone is linked again. */
   removedByPhone: false,
-  /** A newer version is downloaded and verified: a banner with [Install] until it is installed. */
+  /** A newer version is downloaded and verified: a banner with [Install] until it is installed or withdrawn. */
   update: null as UpdateReady | null,
   /** [Install] was clicked and the installer has not started yet: the banner says so and has no button. */
   installing: false,
@@ -88,7 +88,7 @@ export async function act(run: () => Promise<unknown>): Promise<boolean> {
  *  applies the answer only if nobody wrote the field since: a slow read must not undo a newer event. A full reload
  *  claims every counter (claimAll), so an older overlapping reload cannot overwrite a newer one. Plain (not
  *  reactive) on purpose. */
-const gen = { sync: 0, library: 0, firewall: 0, folders: 0, paired: 0, settings: 0 };
+const gen = { sync: 0, library: 0, firewall: 0, folders: 0, paired: 0, settings: 0, update: 0 };
 
 function pair(i: PairInput): void {
   app.pairing = nextPairPhase(app.pairing, i);
@@ -122,8 +122,7 @@ async function loadAll(): Promise<void> {
   if (folders.status === "fulfilled" && current("folders")) app.folders = folders.value;
   if (paired.status === "fulfilled" && current("paired")) app.paired = paired.value;
   if (settings.status === "fulfilled" && current("settings")) app.settings = settings.value;
-  // An update never goes away by itself, so an answer is only ever added to what the event already put there.
-  if (update.status === "fulfilled" && update.value) app.update = update.value;
+  if (update.status === "fulfilled" && current("update")) app.update = update.value;
   app.itemsRev++;
   app.activityRev++;
   const failed = all.find((r) => r.status === "rejected");
@@ -204,7 +203,7 @@ export async function start(): Promise<() => void> {
     }));
     stops.push(await onDropResult(dropFinished));
     stops.push(await onFirewallStatus((s) => { gen.firewall++; app.firewall = s; }));
-    stops.push(await onUpdateReady((u) => (app.update = u)));
+    stops.push(await onUpdateReady((u) => { gen.update++; app.update = u; }));
     stops.push(await onResync(() => void reload()));
   } catch (e) {
     stops.forEach((s) => s());

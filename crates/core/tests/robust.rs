@@ -219,6 +219,43 @@ async fn s10a_resumes_from_an_existing_part_file() {
     r.shutdown().await;
 }
 
+// S10d: two items hold the same bytes and the first is deleted forever while it downloads: the finished
+// download is kept for the second, which does not fetch it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn s10d_a_download_is_kept_for_the_other_item_with_the_same_bytes() {
+    const SIZE: usize = 64 * 1024 * 1024;
+    // The transfer can finish before the purge: then the scenario did not happen and is run again.
+    for attempt in 1..=3 {
+        let r = Rig::new().await;
+        r.apart().await;
+        let a = r.pc.add("a.jpg", 303, SIZE);
+        r.pc.clock.advance(1);
+        let b = r.pc.add("b.jpg", 303, SIZE);
+        let content = r.pc.record(a).unwrap().content.val;
+        let (hash, size) = (content.hash, content.size);
+        let part = r.phone.parts_dir().join(format!("{}.part", hex::encode(hash.0)));
+        r.together().await;
+        let t0 = std::time::Instant::now();
+        while t0.elapsed().as_secs() < 30 && std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        let gone = r.phone.core.delete_item(a).and_then(|_| r.phone.core.purge_item(a));
+        let finished = std::fs::metadata(&part).map(|m| m.len() >= size).unwrap_or(true);
+        if finished && attempt < 3 {
+            println!("S10d attempt {attempt}: the transfer finished before the purge, again");
+            r.shutdown().await;
+            continue;
+        }
+        gone.unwrap();
+        until("the other item arrived", 60, || r.phone.local(b) == Some(LocalFileState::Present)).await;
+        assert_eq!(r.phone.core.debug_resumed_bytes(), size, "the bytes came over once");
+        assert_eq!(r.phone.file_bytes(b), common::jpeg_bytes(303, SIZE));
+        assert!(part_files(&r.phone.parts_dir()).is_empty());
+        r.shutdown().await;
+        return;
+    }
+}
+
 // S10b: the connection is killed while a 64 MB file downloads; after reconnect the download
 // resumes from the kept part (resumed bytes > 0), the hash is right and no .part is left.
 #[tokio::test(flavor = "multi_thread")]

@@ -109,7 +109,7 @@ export function computeBanners(i: BannerInput): Banner[] {
     out.push({ id: "drop", tone: drop.tone, text: drop.text, detail: drop.detail, plain: true, lines: drop.lines, actions: [{ id: "dismiss-drop", label: "Dismiss" }] });
   }
   if (i.update) {
-    // While the installer starts (the tray goes, sync stops, Windows asks) there is nothing to click again.
+    // While the installer starts (sync stops, the tray goes, Windows asks) there is nothing to click again.
     out.push(
       i.installing
         ? { id: "update", tone: "warn", text: UPDATE_INSTALLING_TEXT, actions: [] }

@@ -168,27 +168,35 @@ impl Db {
     }
 }
 
-/// Clear the name, saved location and thumbnail of every purged item in the migration backups next to
-/// the database (`tugboat.db.bak-*`), which were written before the item was deleted forever. The rest
-/// of a backup is left as it is. `conn` is the open database; a backup that cannot be opened or read is
-/// skipped and the first such error is returned.
+/// Clear the name, saved location, thumbnail and file path of every purged item in the migration backups
+/// next to the database (`tugboat.db.bak-*`), which were written before the item was deleted forever, and
+/// the Activity rows that name it. The rest of a backup is left as it is. `conn` is the open database; a
+/// backup that cannot be opened or read is skipped and the first such error is returned.
 pub(crate) fn scrub_backups(conn: &Connection, data_dir: &Path) -> Result<()> {
-    let Ok(rd) = std::fs::read_dir(data_dir) else { return Ok(()) };
+    let entries = std::fs::read_dir(data_dir).and_then(|rd| rd.collect::<std::io::Result<Vec<_>>>()).map_err(|e| CoreError::io(data_dir, e))?;
     let prefix = format!("{DB_FILE}.bak-");
     let mut first: Option<CoreError> = None;
-    for e in rd.flatten() {
+    for e in entries {
         let name = e.file_name().to_string_lossy().into_owned();
         if !name.starts_with(&prefix) || !e.path().is_file() || name.ends_with("-wal") || name.ends_with("-shm") || name.ends_with("-journal") {
             continue;
         }
         let one = (|| -> rusqlite::Result<()> {
             conn.execute("ATTACH DATABASE ?1 AS bak", [e.path().to_string_lossy().into_owned()])?;
-            let r = conn.execute(
+            // Schema version 1 already had these tables and columns. Each statement runs even when one before it failed.
+            let mut r = Ok(0);
+            for sql in [
                 "UPDATE bak.item SET name = '', lat = NULL, lon = NULL, accuracy_m = NULL, thumb_hash = NULL, thumb_size = NULL \
                  WHERE id IN (SELECT id FROM main.item WHERE purged_at IS NOT NULL) \
                  AND (name != '' OR lat IS NOT NULL OR lon IS NOT NULL OR thumb_hash IS NOT NULL)",
-                [],
-            );
+                "DELETE FROM bak.file_ref WHERE item_id IN (SELECT id FROM main.item WHERE purged_at IS NOT NULL)",
+                &format!(
+                    "UPDATE bak.activity SET detail = '' WHERE item_id IN (SELECT id FROM main.item WHERE purged_at IS NOT NULL) AND {}",
+                    crate::activity::HOLDS_A_NAME
+                ),
+            ] {
+                r = r.and(conn.execute(sql, []));
+            }
             let d = conn.execute("DETACH DATABASE bak", []);
             r.and(d).map(|_| ())
         })();
@@ -243,6 +251,39 @@ mod tests {
         assert_eq!(read(kept.id).0, kept.name.val, "another item in the backup is untouched");
         // The main database is still usable afterwards (the backup was detached).
         assert!(store::get_item(&db.conn, kept.id).unwrap().is_some());
+        assert!(scrub_backups(&db.conn, &dir.path().join("missing")).is_err(), "a folder that cannot be read is reported, so the caller tries again");
+    }
+
+    // The file path and the names in Activity go as well, whatever schema version the backup has. Reading
+    // the raw file shows that the old text is overwritten, not only unlinked.
+    #[test]
+    fn a_purge_clears_the_path_and_old_names_in_every_backup_version() {
+        use crate::{model::*, store, store::test_support::*};
+        for n in 1..=3usize {
+            let dir = tempfile::tempdir().unwrap();
+            let (gone, kept) = (item(1, p(), v(1, p())), item(2, p(), v(1, p())));
+            {
+                let d = Db::open_with(dir.path(), &MIGRATIONS[..n]).unwrap();
+                for it in [&gone, &kept] {
+                    insert_item_before_v4(&d.conn, it, LocalFileState::Present, T0);
+                    let name = &it.name.val;
+                    d.conn.execute("INSERT INTO file_ref (item_id, path) VALUES (?1, ?2)", rusqlite::params![it.id.0.as_bytes().as_slice(), format!("C:/lib/{name}")]).unwrap();
+                    for (action, detail) in [(ActivityAction::Renamed, format!("{name} -> new.jpg")), (ActivityAction::Conflict, format!("name: kept \"new.jpg\", lost \"{name}\""))] {
+                        crate::activity::log(&d.conn, T0, None, Some(it.id), action, &detail).unwrap();
+                    }
+                }
+            }
+            let db = Db::open(dir.path()).unwrap();
+            let mut purged = store::get_item(&db.conn, gone.id).unwrap().unwrap().0;
+            purged.purged = Some(Versioned { v: v(5, p()), val: T0 + 1 });
+            purged.scrub_purged();
+            store::update_item(&db.conn, &purged).unwrap();
+            scrub_backups(&db.conn, dir.path()).unwrap();
+            let raw = std::fs::read(backup_path(dir.path(), n as u32)).unwrap();
+            let count = |s: &str| raw.windows(s.len()).filter(|w| *w == s.as_bytes()).count();
+            assert_eq!(count(&gone.name.val), 0, "v{n}: no byte of the purged name is left");
+            assert!(count(&kept.name.val) >= 4, "v{n}: the other item keeps its name, path and rows");
+        }
     }
 
     const V1: &str = "CREATE TABLE a (x INTEGER); INSERT INTO a VALUES (1);";

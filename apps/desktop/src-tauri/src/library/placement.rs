@@ -102,6 +102,15 @@ fn read_head(path: &Path) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Make `dir` when it is missing, but never its parent: a library folder that was renamed or unplugged must
+/// not come back empty.
+fn make_dir(dir: &Path) -> Result<()> {
+    match std::fs::create_dir(dir) {
+        Err(e) if !dir.is_dir() => Err(CoreError::io(dir, e)),
+        _ => Ok(()),
+    }
+}
+
 fn remove_if_exists(p: &Path) -> Result<()> {
     match std::fs::remove_file(p) {
         Ok(()) => Ok(()),
@@ -244,8 +253,13 @@ impl PcLibrary {
         self.switching.store(on, Ordering::SeqCst);
     }
 
+    /// The library is being moved to a new folder.
+    pub fn switching(&self) -> bool {
+        self.switching.load(Ordering::SeqCst)
+    }
+
     fn not_switching(&self) -> Result<()> {
-        if self.switching.load(Ordering::SeqCst) {
+        if self.switching() {
             return Err(CoreError::Paused("MOVING LIBRARY - please wait".into()));
         }
         Ok(())
@@ -325,7 +339,7 @@ impl PcLibrary {
     fn part_dir(&self) -> Result<PathBuf> {
         let dir = self.need_root()?.join(HIDDEN_DIR);
         if !dir.exists() {
-            std::fs::create_dir_all(&dir).map_err(|e| CoreError::io(&dir, e))?;
+            make_dir(&dir)?;
             if let Err(e) = winfs::hide(&dir) {
                 tracing::warn!("{e}");
             }
@@ -370,7 +384,7 @@ impl PcLibrary {
             }
         };
         let path = root.join(&name);
-        std::fs::create_dir_all(&path).map_err(|e| CoreError::io(&path, e))?;
+        make_dir(&path)?;
         if let Some(e) = dirs.get_mut(&key) {
             if e.id.is_none() {
                 if let Ok(i) = winfs::identity_of(&path) {
@@ -579,8 +593,10 @@ impl Placement for PcLibrary {
             // The item's file in the library goes, even one taken in place a moment ago: a purge arriving
             // with the delete must not leave a file for the next rescan to import as a new item. A path
             // in neither the library nor the Bin is not ours to remove.
-            let in_library = self.root().is_some_and(|r| is_inside(&r, cur));
-            if in_library {
+            if let Some(root) = self.root().filter(|r| is_inside(r, cur)) {
+                if !root.is_dir() {
+                    return Err(not_found(&root)); // the drive is away, not the file: try again later
+                }
                 remove_if_exists(cur)?;
                 Self::touch(&self.departed, cur);
             } else if is_inside(&self.bin, cur) {

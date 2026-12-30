@@ -42,4 +42,11 @@ describe("update texts", () => {
     expect(state).toContain("if (app.installing) return false;");
     expect(state).toContain("app.installing = false;");
   });
+
+  test("a withdrawn update takes the banner away, and an older answer cannot bring it back", () => {
+    const state = read("src", "lib", "app.svelte.ts");
+    expect(read("src", "lib", "api.ts")).toContain("cb: (u: UpdateReady | null) => void");
+    expect(state).toContain("onUpdateReady((u) => { gen.update++; app.update = u; })");
+    expect(state).toContain('if (update.status === "fulfilled" && current("update")) app.update = update.value;');
+  });
 });

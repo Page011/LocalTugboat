@@ -1259,6 +1259,7 @@ fn schedule(core: &Core, conn: &Arc<PeerConn>, peer: DeviceId, f: &mut Fetcher, 
             let outcome = fetch_item(&core, &conn, peer, id, hash).await;
             let _ = tx.send(FetchDone { id, outcome });
             drop(guard);
+            core.drain_parts();
         });
     }
 }
@@ -1399,13 +1400,9 @@ async fn fetch_item(core: &Core, conn: &Arc<PeerConn>, peer: DeviceId, id: ItemI
     let placed = core.with_ctx(|c, ctx| {
         let Some((now_rec, lfs)) = crate::store::get_item(c, id)? else { return Ok(false) };
         if now_rec.purged.is_some() {
-            // Deleted forever while it downloaded: the thumbnail fetched meanwhile goes too, and so does
-            // the finished download unless another item wants the same bytes.
+            // Deleted forever while it downloaded: the thumbnail fetched meanwhile goes too.
             if let Some(t) = &content.thumb {
                 crate::store::trash_thumb(c, t.hash)?;
-            }
-            if !crate::store::wanted_by_other(c, content.hash, id)? {
-                let _ = std::fs::remove_file(&part);
             }
             return Ok(false);
         }
@@ -1422,10 +1419,8 @@ async fn fetch_item(core: &Core, conn: &Arc<PeerConn>, peer: DeviceId, id: ItemI
     });
     match placed {
         Ok(true) => FetchOutcome::Done,
-        Ok(false) => {
-            let _ = tokio::fs::remove_file(&part).await;
-            FetchOutcome::Dropped
-        }
+        // `drain_parts` removes the download, unless another item wants the same bytes.
+        Ok(false) => FetchOutcome::Dropped,
         // The placement refused the name this device would give the file (an always-refused final
         // name, for example `desktop` + `ini`): final and visible, never an endless retry.
         Err(CoreError::Refused(text)) => {
@@ -1530,6 +1525,95 @@ mod tests {
 
     fn pick(core: &Core, f: &Fetcher, slots: usize) -> Vec<(ItemId, BlobHash, bool)> {
         core.debug_conn(|c| pick_downloads(c, f, &core.inner.fetching, slots, T0, Instant::now(), &mut GuardPass::off(core)).unwrap())
+    }
+
+    fn purge(core: &Core, id: ItemId) {
+        core.debug_conn(|c| {
+            let (mut rec, _) = store::get_item(c, id).unwrap().unwrap();
+            rec.purged = Some(crate::model::Versioned { v: v(9, p()), val: T0 });
+            store::update_item(c, &rec).unwrap();
+        });
+    }
+
+    // A partial download stays while an item waits for it or a download runs, and goes with the first
+    // sweep after that, whatever order the item was deleted in.
+    #[test]
+    fn a_part_lives_only_while_something_needs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open_core(dir.path());
+        let items = add_items(&core, 4, LocalFileState::Pending);
+        let part = |i: usize| core.inner.placement.part_path(&items[i].1).unwrap();
+        for i in 0..4 {
+            std::fs::write(part(i), b"half").unwrap();
+        }
+        let stray = part(0).with_file_name("notes.part");
+        std::fs::write(&stray, b"not ours").unwrap();
+        // The app was killed while it copied a shared file in: no item has that id.
+        let cut = part(0).with_file_name("00000000-0000-0000-0000-000000000001.adopt");
+        std::fs::write(&cut, b"half a copy").unwrap();
+        // 1 was only deleted when a sweep saw it, then deleted forever. 2 is deleted forever while it downloads.
+        core.debug_conn(|c| store::set_local_state(c, items[1].0, LocalFileState::Purged, T0).unwrap());
+        purge(&core, items[1].0);
+        purge(&core, items[2].0);
+        // 3 shares its bytes with an item that is Lost: that one still wants them.
+        let twin = core.debug_conn(|c| {
+            let mut it = store::get_item(c, items[3].0).unwrap().unwrap().0;
+            it.id = ItemId(Uuid::from_u128(0x20_000));
+            store::insert_item(c, &it, LocalFileState::Lost, T0).unwrap();
+            it.id
+        });
+        purge(&core, items[3].0);
+        lock(&core.inner.fetching).insert(items[2].1, 100);
+        let guard = HashGuard { core: core.clone(), hash: items[2].1 };
+        core.tick().unwrap();
+        assert!(part(0).exists(), "still waited for");
+        assert!(!part(1).exists(), "nothing needs it");
+        assert!(part(2).exists(), "a running download owns it");
+        assert!(part(3).exists(), "the other item wants the same bytes");
+        assert!(stray.exists(), "not a part file of ours");
+        assert!(!cut.exists(), "nothing continues a copy that was cut short");
+        drop(guard);
+        purge(&core, twin);
+        core.tick().unwrap();
+        assert!(!part(2).exists() && !part(3).exists());
+    }
+
+    // Deleting the file is the second step of a purge. When that step fails for any reason, the first one
+    // stands and the linked devices must still hear of it.
+    #[test]
+    fn a_purge_whose_clean_up_fails_is_still_announced() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open_core(dir.path());
+        let (id, _) = add_items(&core, 1, LocalFileState::Pending)[0];
+        core.delete_item(id).unwrap();
+        // The clean-up reads the settings, the purge itself does not.
+        core.debug_conn(|c| c.execute_batch("ALTER TABLE setting RENAME TO setting_away").unwrap());
+        let mut events = core.subscribe();
+        assert!(matches!(core.purge_item(id), Err(CoreError::Db(_))));
+        assert!(core.debug_conn(|c| store::get_item(c, id).unwrap().unwrap().0.purged.is_some()), "committed");
+        let mut told = false;
+        while let Ok(e) = events.try_recv() {
+            told |= matches!(e, Event::ItemsChanged { ids } if ids == [id]);
+        }
+        assert!(told);
+    }
+
+    // The item is already marked as gone when removing its partial download fails: the next sweep tries again.
+    #[test]
+    fn a_part_that_could_not_be_removed_goes_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open_core(dir.path());
+        let (id, hash) = add_items(&core, 1, LocalFileState::Pending)[0];
+        let part = core.inner.placement.part_path(&hash).unwrap();
+        // A folder in its place cannot be removed as a file.
+        std::fs::create_dir(&part).unwrap();
+        purge(&core, id);
+        core.tick().unwrap();
+        assert_eq!(core.debug_conn(|c| store::get_item(c, id).unwrap().unwrap().1), LocalFileState::Purged);
+        std::fs::remove_dir(&part).unwrap();
+        std::fs::write(&part, b"half").unwrap();
+        core.tick().unwrap();
+        assert!(!part.exists());
     }
 
     // The oldest 500 Pending items all in back-off must not hide item 501.

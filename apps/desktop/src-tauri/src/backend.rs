@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, TryLockError,
     },
     time::Duration,
 };
@@ -56,7 +56,7 @@ pub mod ev {
     pub const DROP_PROGRESS: &str = "drop-progress";
     /// `DropReport`: what the drop did.
     pub const DROP_RESULT: &str = "drop-result";
-    /// `UpdateReady`: a newer version is downloaded and verified.
+    /// `UpdateReady`: a newer version is downloaded and verified. Null: it is not offered any more.
     pub const UPDATE_READY: &str = "update-ready";
 }
 
@@ -194,7 +194,7 @@ pub struct Backend {
     drop_view: Mutex<Option<FolderId>>,
     /// The drag over the window: which one it is, and the target its overlay named.
     drag: Mutex<Drag>,
-    /// One drop copies at a time; a second waits its turn.
+    /// One drop copies at a time; a second waits its turn. An update install holds it too (see `hold_copies`).
     drop_run: Mutex<()>,
     /// The library thread and the network are stopped for an update install (see `quiesce`).
     quiesced: AtomicBool,
@@ -219,7 +219,7 @@ impl Backend {
             device_name: opts.device_name.clone(),
             app_version: opts.app_version.clone(),
         };
-        let (core, rx) = Core::open(core_cfg, Arc::new(SystemClock), place.clone()).map_err(|e| format!("{e}"))?;
+        let (core, rx) = Core::open_paused(core_cfg, Arc::new(SystemClock), place.clone(), cfg.asking()).map_err(|e| format!("{e}"))?;
 
         let worker: Arc<Mutex<Option<Worker>>> = Arc::new(Mutex::new(None));
         let shared = Arc::new(Shared {
@@ -293,10 +293,10 @@ impl Backend {
         self.core.stop_network().await;
     }
 
-    /// Stop the library thread (it finishes the file it is placing) and the network (the phone sees a clean
-    /// disconnect, no transfer is cut half way), right before the update installer takes over. Quitting any other
-    /// way just exits; the installer must not find files or a session in use. Undone by `resume` when the installer
-    /// does not start (the user declined the Windows prompt).
+    /// Stop the library thread (it finishes the whole pass it is in, which takes minutes when many new files are being
+    /// imported) and the network (the phone sees a clean disconnect, no transfer is cut half way), right before the
+    /// update installer takes over. Quitting any other way just exits; the installer must not find files or a session
+    /// in use. Undone by `resume` when the installer does not start (the user declined the Windows prompt).
     pub async fn quiesce(&self) {
         if self.quiesced.swap(true, Ordering::SeqCst) {
             return;
@@ -304,6 +304,17 @@ impl Backend {
         lock(&self.worker).take(); // drop joins the thread
         self.core.stop_network().await;
         tracing::info!("sync stopped for the update install");
+    }
+
+    /// Keeps drops from copying for as long as the guard lives. None when a drop is being copied or the library is
+    /// being moved right now: the update installer ends this process, which would cut the copy without a word.
+    pub fn hold_copies(&self) -> Option<MutexGuard<'_, ()>> {
+        let turn = match self.drop_run.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        (!self.place.switching()).then_some(turn)
     }
 
     /// Start what `quiesce` stopped. Does nothing when `quiesce` did not run.
@@ -517,6 +528,7 @@ impl Backend {
 
     pub fn library_resolve_missing(&self, bin: bool) -> CmdResult<()> {
         self.library.resolve_missing(bin)?;
+        self.library_rescan(); // files that came while the question was open were skipped
         Ok(())
     }
 
@@ -598,6 +610,13 @@ impl Backend {
     /// Files were dropped on `locked` (from `drop_end`): copy them (blocking: call off the UI thread). Always
     /// ends with one `drop-result`.
     pub fn drop_files(&self, files: NativeDrop, locked: Option<DropTarget>) -> DropReport {
+        // The update installer is about to end this process: a drop that waited for it would be lost without a word.
+        if self.quiesced.load(Ordering::SeqCst) {
+            let reason = "NOT COPIED - an update is being installed, drop the files again afterwards".into();
+            let report = DropReport { failed: vec![DropLine { name: String::new(), reason }], ..Default::default() };
+            self.shared.emit(ev::DROP_RESULT, &report);
+            return report;
+        }
         let _turn = lock(&self.drop_run);
         let report = match locked.map(Ok).unwrap_or_else(|| self.drop_target()) {
             Ok(target) => {
