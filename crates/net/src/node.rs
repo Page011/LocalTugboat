@@ -274,7 +274,13 @@ impl Node {
     pub async fn start(cfg: NodeConfig, gate: Arc<dyn AccessGate>) -> Result<Node, NetError> {
         let pairing_open = Arc::new(AtomicBool::new(false));
         let idle = IdleTimeout::try_from(MAX_IDLE).map_err(|e| NetError::Endpoint(format!("idle timeout: {e}")))?;
-        let transport = QuicTransportConfig::builder().keep_alive_interval(KEEP_ALIVE).max_idle_timeout(Some(idle)).build();
+        // Some phones' Wi-Fi drivers refuse batched sends (GSO). iroh keeps the batch size it saw when a
+        // connection opened, so noq's own fallback only helps after a reconnect: files hang for a minute.
+        let transport = QuicTransportConfig::builder()
+            .keep_alive_interval(KEEP_ALIVE)
+            .max_idle_timeout(Some(idle))
+            .enable_segmentation_offload(!cfg!(target_os = "android"))
+            .build();
         let mut b = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::from(cfg.secret_key))
             // No relay servers: nothing may be reached on the internet.

@@ -80,7 +80,7 @@ pub enum LibraryHealth {
     Ready,
     /// Folder or its identity marker is gone: sync is paused.
     Missing { path: String },
-    /// Too many files vanished at once: sync is paused until the user decides.
+    /// Files vanished, too many at once or with an old library: sync is paused until the user decides.
     BulkMissing { missing: u32, total: u32 },
 }
 
@@ -202,12 +202,22 @@ impl Library {
                 Err(why) => tracing::info!("default library folder not used: {why}"),
             }
         }
+        // A prompt left unanswered holds sync from the start; the first scan counts again.
+        let pause_reason = cfg.asking();
+        let bulk = pause_reason.is_some().then(|| Bulk {
+            missing: cfg.asked.len() as u32,
+            total: core.held_files().map_or(cfg.asked.len(), |h| h.len()) as u32,
+            ids: cfg.asked.iter().copied().collect(),
+        });
+        if pause_reason.is_some() {
+            core.set_paused(pause_reason.clone());
+        }
         let st = State {
             cfg,
             legacy_closed: false,
-            pause: None,
-            pause_reason: None,
-            bulk: None,
+            pause: bulk.is_some().then_some(PauseKind::Bulk),
+            pause_reason,
+            bulk,
             not_synced: Vec::new(),
             pending: HashMap::new(),
             ids: HashMap::new(),

@@ -648,6 +648,13 @@ mod tests {
         dir
     }
 
+    /// tar.exe fails on a name the PC's ANSI code page cannot express, so that file is renamed for it.
+    fn plan_for_tar(dir: &Path) -> Plan {
+        let deeper = dir.join("sub").join("deeper");
+        std::fs::rename(deeper.join("caf\u{e9} \u{65e5}\u{672c}.txt"), deeper.join("plain.txt")).unwrap();
+        plan_folder(dir, None).unwrap()
+    }
+
     #[test]
     fn windows_own_reader_gets_every_byte_and_the_empty_folders_back() {
         let tmp = tempfile::tempdir().unwrap();
@@ -663,6 +670,8 @@ mod tests {
         assert_eq!(tree(&dest.join("Trip")), tree(&dir));
         assert!(dest.join("Trip").join("empty").is_dir());
         // tar checks the CRC of every file; the .NET reader does not.
+        let zip = tmp.path().join("ForTar.zip");
+        write_zip(&zip, &plan_for_tar(&dir).entries, &mut |_| {}).unwrap();
         let by_tar = tmp.path().join("out-tar");
         extract_with_tar(&zip, &by_tar).unwrap();
         assert_eq!(tree(&by_tar.join("Trip")), tree(&dir));
@@ -672,9 +681,10 @@ mod tests {
     fn a_wrong_crc_is_caught_by_the_tar_check_so_that_check_means_something() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = sample_big(tmp.path());
-        let plan = plan_folder(&dir, None).unwrap();
+        let plan = plan_for_tar(&dir);
         let zip = tmp.path().join("Trip.zip");
         write_zip(&zip, &plan.entries, &mut |_| {}).unwrap();
+        extract_with_tar(&zip, &tmp.path().join("out-good")).unwrap();
         let mut bytes = std::fs::read(&zip).unwrap();
         // The file data of the first entry with data starts after its local header (30 + name).
         let first = plan.entries.iter().position(|e| e.size > 0).unwrap();
@@ -682,7 +692,8 @@ mod tests {
         bytes[at] ^= 0xFF;
         let bad = tmp.path().join("Bad.zip");
         std::fs::write(&bad, bytes).unwrap();
-        assert!(extract_with_tar(&bad, &tmp.path().join("out-bad")).is_err(), "tar refuses a zip whose data does not match its CRC");
+        let err = extract_with_tar(&bad, &tmp.path().join("out-bad")).unwrap_err();
+        assert!(err.contains("CRC"), "tar refuses a zip whose data does not match its CRC: {err}");
     }
 
     #[test]
@@ -700,6 +711,8 @@ mod tests {
         let dest = tmp.path().join("out64");
         extract_with_dotnet(&zip, &dest, tmp.path());
         assert_eq!(tree(&dest.join("Trip")), tree(&dir));
+        let zip = tmp.path().join("ForTar.zip");
+        write_zip_with(&zip, &plan_for_tar(&dir).entries, true, &mut |_| {}).unwrap();
         let by_tar = tmp.path().join("out64-tar");
         extract_with_tar(&zip, &by_tar).unwrap();
         assert_eq!(tree(&by_tar.join("Trip")), tree(&dir));

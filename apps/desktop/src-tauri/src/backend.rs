@@ -219,7 +219,7 @@ impl Backend {
             device_name: opts.device_name.clone(),
             app_version: opts.app_version.clone(),
         };
-        let (core, rx) = Core::open(core_cfg, Arc::new(SystemClock), place.clone()).map_err(|e| format!("{e}"))?;
+        let (core, rx) = Core::open_paused(core_cfg, Arc::new(SystemClock), place.clone(), cfg.asking()).map_err(|e| format!("{e}"))?;
 
         let worker: Arc<Mutex<Option<Worker>>> = Arc::new(Mutex::new(None));
         let shared = Arc::new(Shared {
@@ -528,6 +528,7 @@ impl Backend {
 
     pub fn library_resolve_missing(&self, bin: bool) -> CmdResult<()> {
         self.library.resolve_missing(bin)?;
+        self.library_rescan(); // files that came while the question was open were skipped
         Ok(())
     }
 

@@ -146,7 +146,7 @@ fn load_env<'a>(c: &Connection, placement: &'a dyn Placement, self_id: DeviceId,
 
 /// A purged record: remove the file this device holds, if any, and mark it gone. A placement error
 /// is returned with the item unchanged, so the next sweep retries (the table says Purged only when
-/// the file really is gone).
+/// the file really is gone). A partial download is removed by `Core::drain_parts`, which runs with every sweep.
 fn purge_forever(c: &mut Connection, env: &Env<'_>, rec: &ItemRecord, lfs: LocalFileState, rep: &mut SweepReport) -> Result<()> {
     let held = store::get_file_ref(c, rec.id)?.is_some();
     if held {
@@ -159,27 +159,7 @@ fn purge_forever(c: &mut Connection, env: &Env<'_>, rec: &ItemRecord, lfs: Local
         tx.commit()?;
         rep.purged.push(rec.id);
     }
-    // A download that was under way leaves its partial file behind, and nothing will resume it now.
-    if matches!(lfs, LocalFileState::Pending | LocalFileState::Lost) {
-        drop_part(c, env, rec);
-    }
     Ok(())
-}
-
-/// Remove the partial download of a purged item's content, unless another item still wants the same
-/// bytes. Best effort: the file may be open in a download that is stopping.
-fn drop_part(c: &Connection, env: &Env<'_>, rec: &ItemRecord) {
-    let hash = rec.content.val.hash;
-    if store::wanted_by_other(c, hash, rec.id).unwrap_or(true) {
-        return;
-    }
-    if let Ok(part) = env.placement.part_path(&hash) {
-        if let Err(e) = std::fs::remove_file(&part) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!("partial download of a deleted item not removed: {e}");
-            }
-        }
-    }
 }
 
 /// One item, rules in the module table. Placement and logic errors are returned; the item's
@@ -980,43 +960,6 @@ mod tests {
         assert_eq!(r.sweep().purged, vec![id]);
         assert_eq!(r.lfs(id), LocalFileState::Purged);
         assert!(r.path(id).is_none());
-    }
-
-    // The partial download of an item deleted forever goes with it, unless another wanted item has the
-    // same content.
-    #[test]
-    fn a_partial_download_goes_with_a_purged_item_unless_another_wants_it() {
-        let mut r = Rig::new();
-        let first = item(5, f(), v(3, f()));
-        let mut second = item(9, f(), v(3, f()));
-        second.content.val.hash = first.content.val.hash;
-        for it in [&first, &second] {
-            store::insert_item(&r.db.conn, it, LocalFileState::Pending, T0).unwrap();
-        }
-        let part = r.pl.part_path(&first.content.val.hash).unwrap();
-        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
-        std::fs::write(&part, b"half a file").unwrap();
-        purged_by_peer(&r, first.id);
-        r.sweep();
-        assert_eq!(r.lfs(first.id), LocalFileState::Purged);
-        assert!(part.exists(), "the other item still wants these bytes");
-        purged_by_peer(&r, second.id);
-        r.sweep();
-        assert!(!part.exists(), "nobody wants it now");
-        // A part that is not there is fine, and an item that is Lost counts as wanting it too.
-        let third = item(11, f(), v(3, f()));
-        let mut lost = item(12, f(), v(3, f()));
-        lost.content.val.hash = third.content.val.hash;
-        store::insert_item(&r.db.conn, &third, LocalFileState::Pending, T0).unwrap();
-        store::insert_item(&r.db.conn, &lost, LocalFileState::Lost, T0).unwrap();
-        let part = r.pl.part_path(&third.content.val.hash).unwrap();
-        std::fs::write(&part, b"x").unwrap();
-        purged_by_peer(&r, third.id);
-        r.sweep();
-        assert!(part.exists());
-        purged_by_peer(&r, lost.id);
-        r.sweep();
-        assert!(!part.exists());
     }
 
     // A purge never goes back to wanting the file: a stale Pending state is cleaned up, not fetched.

@@ -374,9 +374,11 @@ pub struct Settings {
     /// Phone: stop downloading below this many free bytes. Default 2 GiB.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub storage_guard_bytes: u64,
-    /// PC rescan: pause when more than this many files are missing. Default 20.
+    /// PC rescan: pause when more than this many files are missing, and with them more than
+    /// `missing_pause_pct` percent of the library. Default 20.
     pub missing_pause_files: u32,
-    /// PC rescan: pause when more than this percent of the library is missing. Default 10.
+    /// PC rescan: the percent limit that goes with `missing_pause_files` (both must be passed).
+    /// Default 10.
     pub missing_pause_pct: u32,
     /// PC UDP port. Default 47300.
     pub udp_port: u16,

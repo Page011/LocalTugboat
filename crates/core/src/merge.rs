@@ -1469,6 +1469,8 @@ mod tests {
         for d in [&a, &b] {
             store::insert_item(&d.conn, &live, LocalFileState::Present, T0).unwrap();
         }
+        activity::log(&a.conn, T0, Some(p()), Some(live.id), ActivityAction::Renamed, "IMG_4.jpg -> IMG_4b.jpg").unwrap();
+        activity::log(&a.conn, T0, Some(f()), Some(live.id), ActivityAction::Conflict, "name: kept \"IMG_4.jpg\", lost \"x.jpg\"").unwrap();
         // A takes the purge unscrubbed (a sender that did not scrub), B takes it scrubbed.
         apply(&a, p(), f(), &purge);
         let mut scrubbed = purge.clone();

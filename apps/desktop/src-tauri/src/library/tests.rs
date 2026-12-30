@@ -35,16 +35,8 @@ struct Rig {
 }
 
 impl Rig {
-    /// Library with the percentage rule switched off (100%), so deleting one file of a small test
-    /// library is an ordinary delete. The bulk tests use `strict` (the real defaults).
+    /// Library on the real default settings.
     fn new() -> Rig {
-        let r = Rig::strict();
-        let s = tugboat_core::Settings { missing_pause_pct: 100, ..Default::default() };
-        r.core.save_settings(&s).unwrap();
-        r
-    }
-
-    fn strict() -> Rig {
         Rig::with_default_root(|tmp| tmp.join("lib"), |_| {})
     }
 
@@ -88,6 +80,12 @@ impl Rig {
     fn settle(&mut self) -> super::PassReport {
         self.scan(0);
         self.scan(3)
+    }
+
+    /// The app closes and opens again on the same data.
+    fn restart(&mut self) {
+        let cfg = LibraryConfig::load(&self.data).unwrap();
+        self.lib = Library::open(self.core.clone(), self.place.clone(), self.data.clone(), cfg, &self.root, LibraryOptions::default(), Box::new(|_| {})).unwrap();
     }
 
     fn write(&self, rel: &str, seed: u8) -> PathBuf {
@@ -885,7 +883,7 @@ fn fill(r: &mut Rig, n: u8) {
 
 #[test]
 fn more_than_twenty_missing_files_pause_and_ask_instead_of_binning() {
-    let mut r = Rig::strict();
+    let mut r = Rig::new();
     fill(&mut r, 25);
     for i in 0..25 {
         std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
@@ -908,9 +906,48 @@ fn more_than_twenty_missing_files_pause_and_ask_instead_of_binning() {
     assert_eq!(r.items().iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["new.jpg"], "resumed: the waiting file is imported");
 }
 
+// The question is kept in library.json for the next start: a save that failed is tried again soon.
+#[test]
+fn a_question_that_could_not_be_saved_is_saved_soon() {
+    let mut r = Rig::new();
+    fill(&mut r, 25);
+    for i in 0..25 {
+        std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
+    }
+    let blocker = block_config_save(&r.data);
+    assert!(r.scan(1).retry_after.is_some());
+    std::fs::remove_dir(&blocker).unwrap();
+    assert_eq!(r.scan(5).retry_after, None);
+    assert_eq!(LibraryConfig::load(&r.data).unwrap().asked.len(), 25);
+}
+
+// A file added while the question is open is skipped, and no change on disk announces it again afterwards.
+#[test]
+fn a_file_added_while_it_asks_is_looked_at_once_the_missing_ones_are_back() {
+    let mut r = Rig::new();
+    fill(&mut r, 25);
+    let away = r.root.with_file_name("away");
+    std::fs::create_dir(&away).unwrap();
+    let names: Vec<String> = (0..25).map(|i| format!("p{i:02}.jpg")).collect();
+    for n in &names {
+        std::fs::rename(r.root.join(n), away.join(n)).unwrap();
+    }
+    r.scan(1);
+    assert!(matches!(r.lib.status().health, LibraryHealth::BulkMissing { .. }));
+    r.write("new.jpg", 99);
+    assert_eq!(r.scan(1).retry_after, None, "no scan after scan while it asks");
+    for n in &names {
+        std::fs::rename(away.join(n), r.root.join(n)).unwrap();
+    }
+    assert!(r.scan(1).retry_after.is_some());
+    assert_eq!(r.lib.status().health, LibraryHealth::Ready);
+    r.settle();
+    assert_eq!(r.item("new.jpg").name, "new.jpg");
+}
+
 #[test]
 fn keep_waiting_then_the_files_return_means_nothing_is_lost() {
-    let mut r = Rig::strict();
+    let mut r = Rig::new();
     fill(&mut r, 25);
     let backup: Vec<(PathBuf, Vec<u8>)> = (0..25).map(|i| { let p = r.root.join(format!("p{i:02}.jpg")); (p.clone(), std::fs::read(&p).unwrap()) }).collect();
     for (p, _) in &backup {
@@ -920,66 +957,116 @@ fn keep_waiting_then_the_files_return_means_nothing_is_lost() {
     assert!(matches!(r.lib.status().health, LibraryHealth::BulkMissing { .. }));
     r.lib.resolve_missing(false).unwrap(); // [Keep waiting]
     assert!(matches!(r.lib.status().health, LibraryHealth::BulkMissing { .. }), "still paused");
-    for (p, bytes) in &backup {
-        std::fs::write(p, bytes).unwrap(); // the drive came back / restored from backup
+    // Restored from a backup in steps: the prompt holds to the last file, also under the limits.
+    for (back, left) in [(0..5, 20), (5..24, 1), (24..25, 0)] {
+        for (p, bytes) in &backup[back] {
+            std::fs::write(p, bytes).unwrap();
+        }
+        assert_eq!(r.scan(10).binned, 0, "{left} still missing");
+        let health = if left == 0 { LibraryHealth::Ready } else { LibraryHealth::BulkMissing { missing: left, total: 25 } };
+        assert_eq!(r.lib.status().health, health);
     }
-    r.scan(10);
-    assert_eq!(r.lib.status().health, LibraryHealth::Ready);
     assert_eq!(r.items().len(), 25);
     assert_eq!(r.deleted_count(), 0);
+    // The prompt is over: one delete is an ordinary delete again.
+    std::fs::remove_file(&backup[0].0).unwrap();
+    assert_eq!(r.scan(1).binned, 1);
 }
 
 #[test]
-fn the_ten_percent_rule_applies_even_below_twenty_files() {
-    let mut r = Rig::strict();
-    fill(&mut r, 30);
-    // 3 of 30 = exactly 10%: not "more than 10%", so they go to the Bin.
-    for i in 0..3 {
-        std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
+fn an_open_prompt_survives_a_scan_that_cannot_look_into_the_folder() {
+    let mut r = Rig::new();
+    std::fs::create_dir(r.root.join("Work")).unwrap();
+    for i in 0..25u8 {
+        r.write(&format!("Work/p{i:02}.jpg"), i + 1);
     }
-    let rep = r.scan(1);
-    assert_eq!(rep.binned, 3, "{rep:?}");
+    r.settle();
+    let backup: Vec<(PathBuf, Vec<u8>)> = (0..25).map(|i| { let p = r.root.join(format!("Work/p{i:02}.jpg")); (p.clone(), std::fs::read(&p).unwrap()) }).collect();
+    for (p, _) in &backup {
+        std::fs::remove_file(p).unwrap();
+    }
+    r.scan(1);
+    for (p, bytes) in &backup[..20] {
+        std::fs::write(p, bytes).unwrap();
+    }
+    r.scan(10);
+    let asking = LibraryHealth::BulkMissing { missing: 5, total: 25 };
+    assert_eq!(r.lib.status().health, asking);
+    // Hidden for one scan, then back.
+    std::fs::rename(r.root.join("Work"), r.root.join(".Work")).unwrap();
+    r.scan(10);
+    assert_eq!(r.lib.status().health, asking);
+    std::fs::rename(r.root.join(".Work"), r.root.join("Work")).unwrap();
+    assert_eq!(r.scan(10).binned, 0);
+    assert_eq!(r.lib.status().health, asking);
+    // [Keep waiting], then the app restarts: still asking, also before the first scan.
+    r.lib.resolve_missing(false).unwrap();
+    r.restart();
+    assert_eq!(r.lib.status().health, asking);
+    assert_eq!(r.scan(10).binned, 0);
+    assert_eq!(r.lib.status().health, asking);
+    assert_eq!(r.deleted_count(), 0);
+    // The rest come back, but the folder is hidden when [Move them to the Bin] is clicked: no file
+    // that is on disk is binned.
+    for (p, bytes) in &backup[20..] {
+        std::fs::write(p, bytes).unwrap();
+    }
+    std::fs::rename(r.root.join("Work"), r.root.join(".Work")).unwrap();
+    r.scan(10);
+    r.lib.resolve_missing(true).unwrap();
+    std::fs::rename(r.root.join(".Work"), r.root.join("Work")).unwrap();
+    assert_eq!(r.scan(10).binned, 0);
     assert_eq!(r.lib.status().health, LibraryHealth::Ready);
-    // 4 of the remaining 27 = 14.8%: pause.
-    for i in 3..7 {
-        std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
-    }
-    let rep = r.scan(1);
-    assert_eq!(rep.binned, 0);
-    assert_eq!(r.lib.status().health, LibraryHealth::BulkMissing { missing: 4, total: 27 });
+    assert_eq!(r.deleted_count(), 0);
+    // Answered: a restart does not ask again.
+    r.restart();
+    r.scan(10);
+    assert_eq!(r.lib.status().health, LibraryHealth::Ready);
 }
 
+/// The old drive died and a new library is chosen: the lost files are asked about, however few.
 #[test]
-fn a_tiny_library_pauses_on_one_missing_file_under_the_literal_ten_percent_rule() {
-    // The rule is "more than 20 files or 10% of the library missing". In a 2-file library one delete
-    // is 50%. Pinned here so the behaviour is visible.
-    let mut r = Rig::strict();
+fn files_lost_with_the_old_library_are_asked_about_after_choosing_a_new_one() {
+    let mut r = Rig::new();
     r.write("a.jpg", 1);
     r.write("b.jpg", 2);
     r.settle();
-    std::fs::remove_file(r.root.join("a.jpg")).unwrap();
-    assert_eq!(r.scan(1).binned, 0);
-    assert_eq!(r.lib.status().health, LibraryHealth::BulkMissing { missing: 1, total: 2 });
-    r.lib.resolve_missing(true).unwrap();
-    assert_eq!(r.deleted_count(), 1);
+    std::fs::remove_dir_all(&r.root).unwrap();
+    r.scan(1);
+    let new = r._tmp.path().join("new library");
+    r.lib.choose(&new, false).unwrap();
+    assert_eq!(r.lib.resolve_missing(true).unwrap_err().kind, "invalid", "nothing on screen to answer yet");
+    r.restart();
+    assert_eq!(r.scan(10).binned, 0);
+    assert_eq!(r.lib.status().health, LibraryHealth::BulkMissing { missing: 2, total: 2 });
+    assert_eq!(r.deleted_count(), 0);
+    r.lib.resolve_missing(true).unwrap(); // [Move them to the Bin]
+    assert_eq!(r.deleted_count(), 2);
+    assert_eq!(r.lib.status().health, LibraryHealth::Ready);
 }
 
+/// The rule is "more than 20 files AND more than 10% of the library missing", both strict.
 #[test]
-fn exactly_twenty_missing_of_a_big_library_is_binned_and_twenty_one_pauses() {
-    let mut r = Rig::strict();
-    fill(&mut r, 250);
-    for i in 0..20 {
-        std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
+fn missing_files_pause_only_past_both_limits() {
+    for (missing, total, asks) in [(1, 2, false), (20, 25, false), (21, 25, true), (25, 250, false), (26, 250, true)] {
+        let mut r = Rig::new();
+        fill(&mut r, total);
+        for i in 0..missing {
+            std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
+        }
+        let rep = r.scan(1);
+        if asks {
+            assert_eq!(rep.binned, 0, "{missing} of {total}");
+            assert_eq!(r.lib.status().health, LibraryHealth::BulkMissing { missing: missing as u32, total: total as u32 });
+            assert_eq!(r.deleted_count(), 0);
+            continue;
+        }
+        assert_eq!(rep.binned, missing as u32, "{missing} of {total}");
+        assert_eq!(r.lib.status().health, LibraryHealth::Ready);
+        // Each scan counts afresh: one more delete is 1 file, not `missing` + 1.
+        std::fs::remove_file(r.root.join(format!("p{missing:02}.jpg"))).unwrap();
+        assert_eq!(r.scan(1).binned, 1, "after {missing} of {total}");
     }
-    assert_eq!(r.scan(1).binned, 20, "20 of 250 is 8%: under both limits");
-    std::fs::remove_file(r.root.join("p20.jpg")).unwrap();
-    let rep = r.scan(1);
-    assert_eq!(rep.binned, 1, "1 file is under both limits");
-    for i in 21..42 {
-        std::fs::remove_file(r.root.join(format!("p{i:02}.jpg"))).unwrap();
-    }
-    assert_eq!(r.scan(1).binned, 0, "21 files: over the file limit");
-    assert!(matches!(r.lib.status().health, LibraryHealth::BulkMissing { missing: 21, .. }));
 }
 
 // ---------- choosing a library ----------
@@ -1653,6 +1740,40 @@ mod placement {
         assert_eq!(p.relocate(&t).unwrap(), dir.join("x.jpg"));
     }
 
+    // A file that cannot be seen because its drive is away is not a deleted file: the purge must fail, so that
+    // it is tried again when the library is back.
+    #[test]
+    fn a_purge_waits_for_a_library_that_is_away() {
+        let (_t, p, root) = rig();
+        let t = inbox(1, "x.jpg");
+        let placed = p.commit(&part(&p, &t, &jpeg(1, 64)), &t).unwrap();
+        let t = FileTarget { current: Some(placed.clone()), ..t };
+        let away = root.with_file_name("away");
+        std::fs::rename(&root, &away).unwrap();
+        assert!(p.purge(&t).is_err());
+        std::fs::rename(&away, &root).unwrap();
+        p.purge(&t).unwrap();
+        assert!(!placed.exists());
+        p.purge(&t).unwrap(); // gone already is fine while the library is there
+    }
+
+    // The library folder was renamed in Explorer: a restore must not make a new, empty one in its place, which
+    // the app would then take for the real library.
+    #[test]
+    fn a_restore_never_makes_a_missing_library_folder_again() {
+        let (_t, p, root) = rig();
+        let t = target(1, "x.jpg", FolderId(uuid::Uuid::from_u128(0x100)), FolderKind::User, "Work");
+        let placed = p.commit(&part(&p, &t, &jpeg(1, 64)), &t).unwrap();
+        let binned = p.to_bin(&FileTarget { current: Some(placed), ..t.clone() }).unwrap();
+        let away = root.with_file_name("renamed");
+        std::fs::rename(&root, &away).unwrap();
+        let tb = FileTarget { current: Some(binned.clone()), ..t };
+        assert!(p.from_bin(&tb).is_err());
+        assert!(!root.exists() && binned.exists());
+        std::fs::rename(&away, &root).unwrap();
+        assert_eq!(p.from_bin(&tb).unwrap(), root.join("Work").join("x.jpg"));
+    }
+
     #[test]
     fn a_locked_bin_file_makes_from_bin_fail_cleanly_and_retry_without_copies() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -1751,6 +1872,27 @@ fn a_rename_made_on_the_other_device_renames_the_file_and_a_clash_suffix_is_not_
     assert_eq!(rep.realigned, 1, "{rep:?}");
     assert!(r.root.join("fresh.jpg").exists() && !r.root.join("old.jpg").exists());
     assert_eq!(r.item("fresh.jpg").id, id);
+}
+
+// The folder is there but cannot be listed: one try per event or rescan, never one right after the other.
+#[test]
+fn a_library_folder_that_cannot_be_read_is_not_scanned_in_a_loop() {
+    let r = Rig::new();
+    let everyone = "*S-1-1-0";
+    let acl = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&r.root).args(args).output().unwrap().status.success());
+    acl(&["/deny", &format!("{everyone}:(RD)")]);
+    let worker = r.lib.start();
+    worker.request_scan(false);
+    let mut scans = std::collections::HashSet::new();
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(20));
+        scans.insert(r.lib.status().last_scan_at);
+    }
+    drop(worker);
+    let health = r.lib.status().health;
+    acl(&["/remove:d", everyone]);
+    assert!(matches!(health, LibraryHealth::Missing { .. }), "{health:?}");
+    assert!(scans.len() <= 4, "{} scans in a second", scans.len());
 }
 
 #[test]
@@ -2400,15 +2542,15 @@ mod dropping {
     fn a_missing_or_paused_library_takes_nothing() {
         let mut r = Rig::new();
         let f = src(&r, "a.txt", b"x");
-        // Paused: more than ten percent of the files gone.
-        let mut strict = Rig::strict();
-        fill(&mut strict, 25);
+        // Paused: every file gone at once, past both limits.
+        let mut paused = Rig::new();
+        fill(&mut paused, 25);
         for i in 0..25 {
-            std::fs::remove_file(strict.root.join(format!("p{i:02}.jpg"))).unwrap();
+            std::fs::remove_file(paused.root.join(format!("p{i:02}.jpg"))).unwrap();
         }
-        strict.scan(1);
-        let f2 = src(&strict, "b.txt", b"x");
-        let rep = copy(&strict, &[f2], &inbox(&strict));
+        paused.scan(1);
+        let f2 = src(&paused, "b.txt", b"x");
+        let rep = copy(&paused, &[f2], &inbox(&paused));
         assert!(rep.copied.is_empty());
         assert_eq!(rep.refused[0].reason, "PAUSED - nothing copied");
         // Missing: the folder is gone.

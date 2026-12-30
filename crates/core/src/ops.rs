@@ -1702,6 +1702,20 @@ mod tests {
         assert!(matches!(hash_file(&dir.path().join("nope")), Err(CoreError::Io { .. })));
     }
 
+    #[test]
+    fn purging_clears_the_names_a_rename_logged() {
+        let mut r = Rig::new();
+        let (gone, kept) = (r.add("old-name"), r.add("other"));
+        r.run(|c, x| rename_item(c, x, gone, "new-name")).unwrap();
+        r.run(|c, x| rename_item(c, x, kept, "another")).unwrap();
+        r.run(|c, x| delete_item(c, x, gone)).unwrap();
+        r.run(|c, x| purge_items(c, x, &[gone])).unwrap();
+        let rows = activity::name_items(&r.db.conn, activity::list(&r.db.conn, None, 50).unwrap()).unwrap();
+        assert!(rows.iter().all(|a| !a.detail.contains("-name")), "{rows:?}");
+        let renamed: Vec<_> = rows.iter().filter(|a| a.action == ActivityAction::Renamed).map(|a| (a.item, a.detail.is_empty())).collect();
+        assert_eq!(renamed, [(Some(kept), false), (Some(gone), true)], "the row stays, only its text goes");
+    }
+
     // O6b: Delete forever writes the purged group once for the whole call, removes the file, queues the
     // thumbnail and logs one row; a repeat does nothing; every other op treats the item as gone.
     #[test]

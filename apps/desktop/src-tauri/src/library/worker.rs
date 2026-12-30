@@ -139,13 +139,13 @@ fn run(inner: std::sync::Arc<Inner>, rx: mpsc::Receiver<Msg>, tx: Sender<Msg>) {
             _ => true,
         };
         if rewatch || moved {
-            let before = super::lock(&inner.st).watcher_error.clone();
             watcher = None;
             watcher = current.as_deref().and_then(|r| start_watcher(r, tx.clone(), &inner));
             watched = current;
-            // The pass above showed the watcher error as it was before this new watcher: if it
-            // came or went, look again so the screen does not keep a stale line.
-            if super::lock(&inner.st).watcher_error != before {
+            // Look again: a file that came after the pass above and before this new watcher made no event,
+            // and that pass showed the watcher error as it was before. Not while the folder cannot be read:
+            // every pass would then ask for the next one.
+            if super::lock(&inner.st).pause != Some(super::PauseKind::Missing) {
                 let _ = tx.send(Msg::Scan(false));
             }
         }

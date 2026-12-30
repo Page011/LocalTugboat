@@ -181,6 +181,12 @@ impl Core {
     /// default folders, run one bin::sweep. Returns the core and an event receiver (more
     /// via `subscribe`).
     pub fn open(cfg: CoreConfig, clock: Arc<dyn Clock>, placement: Arc<dyn Placement>) -> Result<(Core, broadcast::Receiver<Event>)> {
+        Core::open_paused(cfg, clock, placement, None)
+    }
+
+    /// `open`, paused from the first moment when there is a reason: no sweep and no sync until
+    /// `set_paused(None)`.
+    pub fn open_paused(cfg: CoreConfig, clock: Arc<dyn Clock>, placement: Arc<dyn Placement>, paused: Option<String>) -> Result<(Core, broadcast::Receiver<Event>)> {
         let db = Db::open(&cfg.data_dir)?;
         store::ensure_self(&db.conn, cfg.self_id, &cfg.device_name, cfg.role)?;
         let thumbs = cfg.data_dir.join("thumbs");
@@ -197,7 +203,7 @@ impl Core {
                 kick: Signal::new(),
                 wake: Signal::new(),
                 status: Mutex::new(StatusInner::default()),
-                paused: Mutex::new(None),
+                paused: Mutex::new(paused),
                 net: Mutex::new(None),
                 active: Mutex::new(HashMap::new()),
                 pairing: Mutex::new(None),
@@ -824,7 +830,7 @@ impl Core {
     /// linked device. It cannot be restored anywhere.
     pub fn purge_item(&self, id: ItemId) -> Result<()> {
         let r = self.with_ctx(|c, ctx| ops::purge_items(c, ctx, &[id]));
-        self.after_purge(&[id], &r);
+        self.after_purge(&[id]);
         r.map(|_| ())
     }
 
@@ -847,7 +853,7 @@ impl Core {
             ops::purge_items(c, ctx, &ids)
         });
         if !ids.is_empty() {
-            self.after_purge(&ids, &r);
+            self.after_purge(&ids);
         }
         r
     }
@@ -861,8 +867,9 @@ impl Core {
     }
 
     /// Keep the upgrade backups next to the database free of what a purge removed: when the number of
-    /// purged items changed since the last time (or on the first pass of a run), clear their name,
-    /// saved location and thumbnail from every `tugboat.db.bak-*`. A failure is reported, then tried again.
+    /// purged items changed since the last time (or on the first pass of a run), clear their names, file
+    /// path, saved location and thumbnail from every `tugboat.db.bak-*`. A failure is reported, then tried
+    /// again.
     fn scrub_backups(&self, conn: &Connection) {
         let n: u64 = conn.query_row("SELECT count(*) FROM item WHERE purged_at IS NOT NULL", [], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u64).unwrap_or(0);
         if self.inner.backups_scrubbed.swap(n, Ordering::SeqCst) == n {
@@ -874,17 +881,56 @@ impl Core {
         }
     }
 
-    /// After a purge: a placement failure after the commit stands, so the UI and the peer hear of it anyway.
-    fn after_purge(&self, ids: &[ItemId], r: &Result<u32>) {
-        if matches!(r, Ok(_) | Err(CoreError::Io { .. })) {
-            self.drain_thumbs();
-            self.wrote(ids, false, false);
+    /// After a purge, whatever its result: a failure after the commit stands, so the UI and the peer must hear
+    /// of it. After a failure before the commit they look and find nothing new.
+    fn after_purge(&self, ids: &[ItemId]) {
+        self.drain_thumbs();
+        self.wrote(ids, false, false);
+    }
+
+    /// Remove every partial download that nothing needs: no download task holds its hash and no item waits
+    /// for it. A whole-file copy that a crash cut short (`.adopt`, `.restore`) goes too: those are only
+    /// made under the database lock, which is held here. The folder itself is the list, so what a crash or
+    /// a failed removal left goes on a later sweep. A hash is claimed only under the database lock
+    /// (net::schedule) and stays claimed until its task has ended, so a hash that is free here cannot get a
+    /// writer before this returns.
+    pub(crate) fn drain_parts(&self) {
+        if lock(&self.inner.paused).is_some() {
+            return; // the PC library may be missing
+        }
+        let Ok(any) = self.inner.placement.part_path(&BlobHash([0; 32])) else { return };
+        let db = lock(&self.inner.db);
+        let entries = match any.parent().unwrap_or(&any).read_dir().and_then(|rd| rd.collect::<std::io::Result<Vec<_>>>()) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("partial downloads could not be listed, trying again later: {e}");
+                return;
+            }
+        };
+        for path in entries.iter().map(|e| e.path()) {
+            let keep = match path.extension().and_then(|x| x.to_str()) {
+                Some("part") => {
+                    let mut h = [0u8; 32];
+                    hex::decode_to_slice(path.file_stem().unwrap_or_default().as_encoded_bytes(), &mut h).is_err()
+                        || lock(&self.inner.fetching).contains_key(&BlobHash(h))
+                        || store::download_wanted(&db.conn, BlobHash(h)).unwrap_or(true)
+                }
+                Some("adopt" | "restore") => false,
+                _ => true,
+            };
+            if keep {
+                continue;
+            }
+            if let Err(e) = std::fs::remove_file(&path) {
+                tracing::warn!("partial file not removed, trying again later: {e}");
+            }
         }
     }
 
     /// Delete the thumbnails a purge queued, unless a live item still uses the same file. A
     /// thumbnail that cannot be deleted stays queued and is tried again after the next sweep.
     pub(crate) fn drain_thumbs(&self) {
+        self.drain_parts();
         let db = lock(&self.inner.db);
         self.scrub_backups(&db.conn);
         let queued = match store::thumbs_to_delete(&db.conn) {
